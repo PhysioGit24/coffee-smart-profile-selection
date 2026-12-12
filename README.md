@@ -434,7 +434,7 @@ cup being lifted off don't count.
 With a memory card in the machine, `recommend import-shots` lists the shots saved on
 it and marks the ones live capture missed. It only lists them until you pass
 `--apply`, which saves the missing ones as *unassigned*. This is written against the
-API of firmware `c929939` and hasn't been confirmed on a real machine yet.
+API of firmware `c929939` and hasn't imported a shot from a real machine yet.
 
 ---
 

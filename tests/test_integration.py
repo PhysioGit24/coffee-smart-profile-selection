@@ -415,6 +415,13 @@ def test_firmware_without_shot_history_is_reported_not_guessed_at():
     httpd, host = mock_gaggiuino.start_in_thread()
     data_dir = pathlib.Path(tempfile.mkdtemp())
     assert card.scan(host, data_dir) == []          # an empty card is not an error
+    httpd.state.card = {40: None}                   # counted, but every file is a 404
+    try:
+        card.scan(host, data_dir)
+    except card.CardError as exc:
+        assert "40 saved shots" in str(exc), exc
+    else:
+        raise AssertionError("unreadable shots passed for an empty card")
     httpd.state.card = {1: {"id": 1, "unexpected": True}}
     try:
         card.scan(host, data_dir)

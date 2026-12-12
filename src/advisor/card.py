@@ -8,8 +8,13 @@ watching, so the card can fill in what live capture missed.
 
 `timestamp` is epoch seconds. `duration` and every datapoint are integers scaled
 by ten. That shape is the one ALERTua/gaggiuino_api reads from firmware c929939
-and newer. It has NOT yet been confirmed on this machine, which last reported
-15a737d with an empty card, so nothing here runs unless you ask for it.
+and newer, and the machine's own page on firmware 11a5ca1 reads the same fields
+from the same address. No real shot has been imported yet: on 2026-12-12 the
+machine counted 40 saved shots and answered 404 for every one of them, so nothing
+here runs unless you ask for it.
+
+The count is therefore not proof that the shots can be read, and scan() says so
+instead of reporting an empty card.
 """
 
 import pathlib
@@ -139,7 +144,8 @@ def scan(host: str, data_dir: pathlib.Path, limit: int = 50) -> list[dict[str, A
     """
     found: list[dict[str, Any]] = []
     with httpx.Client(timeout=TIMEOUT_S) as client:
-        shot_id, gap = latest_id(client, host), 0
+        newest = latest_id(client, host)
+        shot_id, gap = newest, 0
         while shot_id > 0 and len(found) < limit and gap < MAX_GAP:
             raw = _get(client, host, str(shot_id))
             if raw is None:
@@ -157,6 +163,10 @@ def scan(host: str, data_dir: pathlib.Path, limit: int = 50) -> list[dict[str, A
                     raise CardError(f"shot {shot_id} isn't in the expected format ({exc!r})") from exc
                 found.append({"id": shot_id, "status": status, "shot": shot, "recorded": None})
             shot_id -= 1
+    if newest > 0 and not found:
+        raise CardError(
+            f"the machine counts {newest} saved shots but couldn't open the newest ones. "
+            "Check the card is in and formatted as FAT32, then restart the machine")
 
     matches = match_recorded([f["shot"] for f in found], shots.list_shots(data_dir))
     for i, rec in matches.items():
