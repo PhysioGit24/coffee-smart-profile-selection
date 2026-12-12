@@ -1,0 +1,31 @@
+# docker compose up -d      start it, and keep it running across reboots
+# docker compose logs -f    what it is doing
+# docker compose down       stop it (your coffees and shots are kept)
+#
+# Settings are optional and go in a file called .env; see .env.example.
+name: gaggiuino-advisor
+
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    init: true
+    ports:
+      # Reachable from your phone too. There is no login, so keep this on your
+      # home network and never forward the port from your router.
+      - "${GAGGIUINO_PORT:-8765}:8765"
+    environment:
+      GAGGIUINO_MACHINE_HOST: ${GAGGIUINO_MACHINE_HOST:-}
+      GPA_TZ: ${GPA_TZ:-Asia/Jerusalem}
+      GPA_ALLOWED_HOSTS: ${GPA_ALLOWED_HOSTS:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    volumes:
+      - data:/app/data
+    logging:
+      options:
+        max-size: 10m
+        max-file: "3"
+
+volumes:
+  data:

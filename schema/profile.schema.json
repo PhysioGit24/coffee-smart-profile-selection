@@ -1,0 +1,53 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "profile.schema.json",
+  "title": "Gaggiuino Profile",
+  "type": "object",
+  "required": ["name", "temperature", "phases"],
+  "properties": {
+    "name": { "type": "string" },
+    "temperature": {
+      "type": "number",
+      "minimum": 70,
+      "maximum": 105,
+      "description": "Bounds are generous on purpose; the tighter safety range for pushing to the machine lives in CLAUDE.md, not here."
+    },
+    "targetWeightGrams": { "type": "number" },
+    "source": {
+      "type": "string",
+      "enum": ["stock", "community", "generated"]
+    },
+    "sourceUrl": { "type": "string" },
+    "phases": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["type", "target", "transition"],
+        "properties": {
+          "label": { "type": "string" },
+          "type": {
+            "type": "string",
+            "enum": ["pressure", "flow"]
+          },
+          "target": { "type": "number", "minimum": 0 },
+          "durationSeconds": { "type": "number", "minimum": 0 },
+          "transition": {
+            "type": "string",
+            "enum": ["instant", "linear", "ease"]
+          },
+          "exitCondition": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["time", "pressure", "flow", "weight"]
+              },
+              "value": { "type": "number" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

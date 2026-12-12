@@ -1,0 +1,128 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "coffee.schema.json",
+  "title": "Coffee",
+  "type": "object",
+  "required": [
+    "id",
+    "name",
+    "roastLevel",
+    "process",
+    "roastDate"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "description": "Stable identifier, e.g. slugified name + roast date"
+    },
+    "name": {
+      "type": "string"
+    },
+    "roaster": {
+      "type": "string"
+    },
+    "origin": {
+      "type": "object",
+      "properties": {
+        "country": {
+          "type": "string"
+        },
+        "region": {
+          "type": "string"
+        }
+      }
+    },
+    "variety": {
+      "type": "string",
+      "description": "e.g. Geisha/Gesha, Bourbon, Typica, Caturra"
+    },
+    "process": {
+      "type": "string",
+      "enum": [
+        "washed",
+        "natural",
+        "honey",
+        "anaerobic",
+        "other"
+      ]
+    },
+    "roastLevel": {
+      "type": "string",
+      "enum": [
+        "light",
+        "medium-light",
+        "medium",
+        "medium-dark",
+        "dark"
+      ]
+    },
+    "altitudeMeters": {
+      "type": "object",
+      "properties": {
+        "min": {
+          "type": "number"
+        },
+        "max": {
+          "type": "number"
+        }
+      }
+    },
+    "roastDate": {
+      "type": "string",
+      "format": "date"
+    },
+    "bagWeightGrams": {
+      "type": "number"
+    },
+    "roasterSuggestedDoseGrams": {
+      "type": "number"
+    },
+    "roasterSuggestedRatio": {
+      "type": "string",
+      "description": "e.g. '1:2.5' — treat as a strong prior if present"
+    },
+    "flavorNotes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "isBlend": {
+      "type": "boolean",
+      "description": "A blend of differing densities cannot be evenly extracted by any single profile, so a sour-and-bitter split may be intrinsic rather than a prep fault"
+    },
+    "robustaPercent": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100,
+      "description": "Robusta fraction. Higher chlorogenic acid means more bitterness and astringency headroom, so it trims brew temperature"
+    },
+    "densityNotes": {
+      "type": "string",
+      "description": "Free text — only fill in if manually assessed"
+    },
+    "notes": {
+      "type": "string"
+    },
+    "roastReadingId": {
+      "type": "string",
+      "description": "Id of a measured roast reading in data/roast/readings/. Additive and optional: roastLevel stays the authority, and nothing breaks when this is absent."
+    },
+    "preferredTemperatureC": {
+      "type": "number",
+      "minimum": 80,
+      "maximum": 100,
+      "description": "Your own setting for this bag, which always wins over what the engine works out. Distinct from roasterSuggestedRatio, which is the roaster's opinion and may be declined. Optional and additive."
+    },
+    "preferredRatio": {
+      "type": "string",
+      "description": "Your own setting for this bag, which always wins over what the engine works out. Distinct from roasterSuggestedRatio, which is the roaster's opinion and may be declined. Optional and additive. Written as '1:2.5'."
+    },
+    "preferredDoseGrams": {
+      "type": "number",
+      "minimum": 5,
+      "maximum": 30,
+      "description": "Your own setting for this bag, which always wins over what the engine works out. Distinct from roasterSuggestedRatio, which is the roaster's opinion and may be declined. Optional and additive."
+    }
+  }
+}

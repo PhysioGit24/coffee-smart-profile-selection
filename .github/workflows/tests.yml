@@ -1,0 +1,42 @@
+name: Tests
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install
+        run: pip install -e ".[roast]"
+
+      # data/profiles/ is git-ignored, but the tests read community profiles
+      # from it. There is no machine in CI, so skip the stock half.
+      - name: Sync community profiles
+        run: recommend sync --skip-stock
+
+      - name: Run tests
+        run: python tests/run_all.py
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and start it the way the README says
+        run: docker compose up -d --build --wait --wait-timeout 120
+      - name: The page answers
+        run: curl -fsS -o /dev/null http://localhost:8765/

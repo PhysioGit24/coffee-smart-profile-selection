@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gaggiuino-advisor"
+version = "0.1.0"
+description = "Recommend a Gaggiuino espresso profile for a bag of coffee, and explain why."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.11"
+dependencies = [
+    "jsonschema>=4.0",
+    "httpx>=0.24",
+]
+
+[project.optional-dependencies]
+gaggiuino = ["gaggiuino_api"]
+# Smart-plug control for "Start machine". 1.13+ speaks Tuya protocol 3.4, which
+# is what these plugs use. Optional so the core install stays httpx + jsonschema.
+power = [
+    "tinytuya>=1.13",
+    # Also lets `recommend power discover` decode device IDs from the
+    # LAN broadcast; tinytuya brings a crypto backend but not a
+    # predictable one, so pin the one we can rely on.
+    "cryptography>=41",
+]
+
+# Reading a real photo for `recommend roast`. Optional so the core install stays
+# httpx + jsonschema: the colorimetry itself is pure Python and needs nothing,
+# and the test suite exercises it on synthetic buffers.
+roast = ["pillow>=10"]
+
+[project.scripts]
+recommend = "advisor.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

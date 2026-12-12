@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# One-click launcher: start the web UI (LAN-bound) if it isn't already running,
+# then open it in the default browser. Safe to run repeatedly — it won't start a
+# second copy or clash on the port.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+PORT="${GAGGIUINO_PORT:-8765}"
+LOG_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/gaggiuino-advisor"
+LOG="$LOG_DIR/serve.log"
+mkdir -p "$LOG_DIR"
+
+is_up() { curl -s -o /dev/null --max-time 1 "http://127.0.0.1:$PORT/"; }
+
+# The machine address: GAGGIUINO_MACHINE_HOST wins, otherwise `recommend serve`
+# falls back to data/state/machine.json and then gaggiuino.local. Passing it
+# through matters because gaggiuino.local is mDNS and doesn't resolve on every
+# box — without an override the shot listener silently never connects.
+MACHINE_ARGS=()
+if [ -n "${GAGGIUINO_MACHINE_HOST:-}" ]; then
+  MACHINE_ARGS=(--machine-host "$GAGGIUINO_MACHINE_HOST")
+fi
+
+# If the 24/7 systemd user service is installed, it owns the server — start it
+# through systemd rather than spawning a stray copy systemd doesn't manage, or
+# the two will fight over the port the next time the service restarts.
+UNIT="gaggiuino-advisor.service"
+have_unit() { systemctl --user cat "$UNIT" >/dev/null 2>&1; }
+
+if ! is_up && have_unit; then
+  echo "Starting $UNIT ..." | tee -a "$LOG"
+  systemctl --user start "$UNIT" || true
+  for _ in $(seq 1 25); do
+    if is_up; then break; fi
+    sleep 0.2
+  done
+fi
+
+if ! is_up; then
+  echo "Starting Gaggiuino Profile Advisor on 0.0.0.0:$PORT ..." | tee -a "$LOG"
+  nohup .venv/bin/recommend serve --host 0.0.0.0 --port "$PORT" "${MACHINE_ARGS[@]}" >>"$LOG" 2>&1 &
+  disown
+  # Wait up to ~5s for it to answer.
+  for _ in $(seq 1 25); do
+    if is_up; then break; fi
+    sleep 0.2
+  done
+fi
+
+if ! is_up; then
+  echo "Server did not come up — see $LOG" >&2
+  exit 1
+fi
+
+# Open the local browser (this machine). Other devices use http://<this-host-ip>:$PORT
+xdg-open "http://localhost:$PORT" >/dev/null 2>&1 || true

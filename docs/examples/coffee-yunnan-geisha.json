@@ -1,0 +1,16 @@
+{
+  "id": "yunnan-baoshan-geisha-2026-08-13",
+  "name": "庄园私人定制 (Private Estate Custom)",
+  "origin": {
+    "country": "China",
+    "region": "Baoshan, Yunnan"
+  },
+  "variety": "Geisha (瑰夏)",
+  "process": "washed",
+  "roastLevel": "medium-light",
+  "altitudeMeters": { "min": 1500, "max": 1800 },
+  "roastDate": "2026-08-13",
+  "bagWeightGrams": 150,
+  "flavorNotes": ["white floral", "honey", "lemon", "green tea"],
+  "notes": "Label shelf life 12 months. First shot pulled ~15 days post-roast at 18g in / 45g out on Blooming espresso, 94\u00b0C \u2014 used as the worked example for this schema."
+}

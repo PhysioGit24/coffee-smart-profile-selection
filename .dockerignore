@@ -1,0 +1,10 @@
+# Only what the Dockerfile copies. Everything else stays out of the image,
+# above all data/ and .env.
+*
+!pyproject.toml
+!README.md
+!LICENSE
+!schema
+!src
+**/__pycache__
+**/*.egg-info

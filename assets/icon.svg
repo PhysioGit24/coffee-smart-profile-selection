@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <rect width="128" height="128" rx="26" fill="#8a5a2b"/>
+  <!-- steam -->
+  <g fill="none" stroke="#f4efe9" stroke-width="4" stroke-linecap="round" opacity="0.85">
+    <path d="M54 30 q-6 -8 0 -16"/>
+    <path d="M66 30 q-6 -8 0 -16"/>
+    <path d="M78 30 q-6 -8 0 -16"/>
+  </g>
+  <!-- cup body -->
+  <path d="M34 44 h52 v22 a26 26 0 0 1 -52 0 z" fill="#fffdfb"/>
+  <!-- handle -->
+  <path d="M86 48 h8 a12 12 0 0 1 0 24 h-8" fill="none" stroke="#fffdfb" stroke-width="7"/>
+  <!-- coffee surface -->
+  <ellipse cx="60" cy="46" rx="26" ry="6" fill="#5a3a1c"/>
+  <!-- saucer -->
+  <rect x="26" y="96" width="76" height="8" rx="4" fill="#fffdfb"/>
+</svg>

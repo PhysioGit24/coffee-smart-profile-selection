@@ -1,0 +1,42 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+
+# Local / personal / generated data — regenerate with `recommend sync` or via the app.
+# Keep the committed worked example and the placeholder dirs.
+data/profiles/stock/*.json
+data/profiles/community/*.json
+data/profiles/_raw/
+# Profiles this tool generates for your beans — yours, not the repo's.
+data/profiles/generated/
+data/shots/
+data/state/
+# Roast measurements and reference captures — local, and tied to one camera
+# and one set of lights. They mean nothing in anybody else's checkout.
+data/roast/
+# The coffee library is entirely the user's; the worked example lives in
+# docs/examples/ so it can't turn up as a bean you can't get rid of.
+data/coffees/*.json
+!**/.gitkeep
+
+# tinytuya wizard output — these contain smart-plug LOCAL KEYS (credentials).
+# `recommend power setup` copies what it needs into data/state/, already ignored.
+devices.json
+tinytuya.json
+raw.json
+snapshot.json
+
+# Logs / OS cruft
+*.log
+.DS_Store
+
+# Copies made before a script rewrites your shot log.
+data/backups/
+
+# Docker settings, which can hold API keys.
+.env

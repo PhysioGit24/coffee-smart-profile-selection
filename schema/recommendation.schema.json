@@ -1,0 +1,45 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "recommendation.schema.json",
+  "title": "Profile Recommendation",
+  "type": "object",
+  "required": ["coffeeId", "recommendedProfile", "rationale"],
+  "properties": {
+    "coffeeId": { "type": "string" },
+    "recommendedProfile": {
+      "type": "object",
+      "required": ["name", "source"],
+      "properties": {
+        "name": { "type": "string" },
+        "source": { "type": "string", "enum": ["stock", "community", "generated"] }
+      }
+    },
+    "suggestedDoseGrams": { "type": "number" },
+    "suggestedYieldGrams": { "type": "number" },
+    "suggestedRatio": { "type": "string" },
+    "suggestedTemperatureC": { "type": "number" },
+    "grindDirection": {
+      "type": "string",
+      "description": "Plain-English hint on which way to move the grinder relative to the user's espresso baseline."
+    },
+    "rationale": {
+      "type": "string",
+      "description": "Plain-English explanation. Required — a bare profile name is not a useful recommendation on its own."
+    },
+    "confidence": {
+      "type": "string",
+      "enum": ["low", "medium", "high"]
+    },
+    "alternatives": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string" },
+          "source": { "type": "string" },
+          "why": { "type": "string" }
+        }
+      }
+    }
+  }
+}
