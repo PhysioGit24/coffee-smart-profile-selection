@@ -31,6 +31,7 @@ import pathlib
 from typing import Any
 
 from advisor import colorimetry as C
+from advisor.coffee_input import safe_filename
 
 # ── capture and detection thresholds ───────────────────────────────────────────
 
@@ -484,11 +485,10 @@ def _read_all(data_dir: pathlib.Path, kind: str) -> list[dict[str, Any]]:
 def save_reading(data_dir: pathlib.Path, reading: dict[str, Any]) -> str:
     """Store a measurement and return its id."""
     from advisor import clock
-    from advisor.sync import _safe_filename
 
     reading = dict(reading)
     reading.setdefault("measuredAt", clock.now_iso())
-    reading["id"] = reading.get("id") or _safe_filename(
+    reading["id"] = reading.get("id") or safe_filename(
         f"{reading['measuredAt']}-{reading['sampleType']}").removesuffix(".json")
     _write(_dir(data_dir, "readings") / f"{reading['id']}.json", reading)
     return reading["id"]
@@ -502,12 +502,11 @@ def list_readings(data_dir: pathlib.Path) -> list[dict[str, Any]]:
 def save_reference(data_dir: pathlib.Path, reference: dict[str, Any]) -> str:
     """Store a trusted reference sample — one you captured to the protocol."""
     from advisor import clock
-    from advisor.sync import _safe_filename
 
     reference = dict(reference)
     reference["trusted"] = True
     reference.setdefault("measuredAt", clock.now_iso())
-    reference["id"] = reference.get("id") or _safe_filename(
+    reference["id"] = reference.get("id") or safe_filename(
         f"{reference.get('label') or reference['measuredAt']}").removesuffix(".json")
     _write(_dir(data_dir, "references") / f"{reference['id']}.json", reference)
     return reference["id"]
@@ -542,13 +541,12 @@ def load_references(data_dir: pathlib.Path | None) -> list[dict[str, Any]]:
 def save_untrusted(data_dir: pathlib.Path, record: dict[str, Any]) -> str:
     """Store a labelled image from the web. Never used for scoring — see above."""
     from advisor import clock
-    from advisor.sync import _safe_filename
 
     record = dict(record)
     record["trusted"] = False
     record["excludedFromScoring"] = "unknown lighting, and the label is a roaster's opinion"
     record.setdefault("addedAt", clock.now_iso())
-    record["id"] = record.get("id") or _safe_filename(
+    record["id"] = record.get("id") or safe_filename(
         record.get("label") or record["addedAt"]).removesuffix(".json")
     _write(_dir(data_dir, "untrusted") / f"{record['id']}.json", record)
     return record["id"]

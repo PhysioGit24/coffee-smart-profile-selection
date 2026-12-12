@@ -158,9 +158,3 @@ def summary(candidate: dict[str, Any], reference: dict[str, Any],
     claims = [d["text"] for d in diffs[:2]]
     joined = claims[0] if len(claims) == 1 else f"{claims[0]}, and {claims[1]}"
     return f"Against {reference_name}: expect {joined}."
-
-
-def one_phrase(candidate: dict[str, Any], reference: dict[str, Any]) -> str | None:
-    """The single strongest difference, for callers with one line to spend."""
-    diffs = differences(candidate, reference)
-    return diffs[0]["text"] if diffs else None

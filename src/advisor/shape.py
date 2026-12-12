@@ -18,6 +18,8 @@ al. 2020 on reproducibility).
 
 from typing import Any
 
+from advisor.coerce import num
+
 # Pressure at which extraction is properly under way. Everything before the
 # first phase that commands this is the gentle start.
 WORKING_PRESSURE_BAR = 6.5
@@ -45,13 +47,6 @@ SAFE_PRESSURE_BAR = 12.0
 SAFE_FLOW_ML_S = 10.0
 
 
-def _num(value: Any, default: float = 0.0) -> float:
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return default
-
-
 def _pressure_reached(phase: dict[str, Any]) -> float | None:
     """The pressure this phase reaches, whether it targets it or exits on it.
 
@@ -59,15 +54,15 @@ def _pressure_reached(phase: dict[str, Any]) -> float | None:
     shot's shape as a phase that commands 7 bar outright.
     """
     if phase.get("type") == "pressure":
-        return _num(phase.get("target"))
+        return num(phase.get("target"))
     exit_cond = phase.get("exitCondition") or {}
     if exit_cond.get("type") == "pressure":
-        return _num(exit_cond.get("value"))
+        return num(exit_cond.get("value"))
     return None
 
 
 def _is_bloom(phase: dict[str, Any]) -> bool:
-    target = _num(phase.get("target"), 99.0)
+    target = num(phase.get("target"), 99.0)
     limit = BLOOM_PRESSURE_BAR if phase.get("type") == "pressure" else BLOOM_FLOW_ML_S
     return target <= limit
 
@@ -81,7 +76,7 @@ def describe(profile: dict[str, Any]) -> dict[str, Any]:
     for i, phase in enumerate(phases[1:-1], start=1):
         if not _is_bloom(phase):
             continue
-        duration = _num(phase.get("durationSeconds"))
+        duration = num(phase.get("durationSeconds"))
         if duration and duration <= BLOOM_MAX_SECONDS and duration > bloom_seconds:
             bloom_seconds = duration
 
@@ -97,9 +92,9 @@ def describe(profile: dict[str, Any]) -> dict[str, Any]:
     gentle_seconds = 0.0
     trailing_bloom = False
     for i, phase in enumerate(phases):
-        if phase.get("type") == "pressure" and _num(phase.get("target")) >= WORKING_PRESSURE_BAR:
+        if phase.get("type") == "pressure" and num(phase.get("target")) >= WORKING_PRESSURE_BAR:
             break  # this phase is the ramp itself, not part of the gentle start
-        gentle_seconds += _num(phase.get("durationSeconds"))
+        gentle_seconds += num(phase.get("durationSeconds"))
         if trailing_bloom:
             break
         reached = _pressure_reached(phase)
@@ -117,9 +112,9 @@ def describe(profile: dict[str, Any]) -> dict[str, Any]:
     end_pressure = None
     for phase in reversed(phases):
         if phase.get("type") == "pressure":
-            end_pressure = _num(phase.get("target"))
+            end_pressure = num(phase.get("target"))
             break
-    final_flow = _num(phases[-1].get("target")) if phases and phases[-1].get("type") == "flow" else None
+    final_flow = num(phases[-1].get("target")) if phases and phases[-1].get("type") == "flow" else None
 
     decline = 0.0
     if end_pressure is not None and len(pressures) >= 2:
@@ -135,8 +130,8 @@ def describe(profile: dict[str, Any]) -> dict[str, Any]:
         1 for ph in phases if (ph.get("exitCondition") or {}).get("type") == "weight"
     )
 
-    yield_grams = _num(profile.get("targetWeightGrams"), 0.0) or None
-    temperature = _num(profile.get("temperature"), 0.0)
+    yield_grams = num(profile.get("targetWeightGrams"), 0.0) or None
+    temperature = num(profile.get("temperature"), 0.0)
 
     # Safety gate — mirrors the push-time bounds check, so an out-of-range
     # community profile can never be recommended either.
@@ -144,7 +139,7 @@ def describe(profile: dict[str, Any]) -> dict[str, Any]:
     if not (SAFE_TEMP_C[0] <= temperature <= SAFE_TEMP_C[1]):
         unsafe.append(f"authored at {temperature:g}°C")
     for phase in phases:
-        target = _num(phase.get("target"))
+        target = num(phase.get("target"))
         if phase.get("type") == "pressure" and target > SAFE_PRESSURE_BAR:
             unsafe.append(f"a {target:g} bar phase")
         if phase.get("type") == "flow" and target > SAFE_FLOW_ML_S:
@@ -164,7 +159,7 @@ def describe(profile: dict[str, Any]) -> dict[str, Any]:
         "neverPressurized": never_pressurized,
         "responsiveExits": responsive_exits,
         "weightExits": weight_exits,
-        "totalSeconds": sum(_num(ph.get("durationSeconds")) for ph in phases),
+        "totalSeconds": sum(num(ph.get("durationSeconds")) for ph in phases),
         "authoredYieldGrams": yield_grams,
         "authoredTemperatureC": temperature,
         "isBrewer": bool(yield_grams and yield_grams >= BREWER_YIELD_GRAMS),

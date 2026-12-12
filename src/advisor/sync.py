@@ -3,14 +3,14 @@
 import json
 import logging
 import pathlib
-import re
 import subprocess
 import tempfile
 from typing import Any
 
 import httpx
 
-from advisor.validation import BoundsError, bounds_check, validate_profile
+from advisor.coffee_input import safe_filename
+from advisor.validation import bounds_check, validate_profile
 
 log = logging.getLogger(__name__)
 
@@ -209,10 +209,6 @@ def normalize_profile(raw: dict[str, Any], source: str) -> dict[str, Any]:
     return normalized
 
 
-def _safe_filename(name: str) -> str:
-    return re.sub(r"[^\w\-. ]", "_", name).strip().replace(" ", "_") + ".json"
-
-
 def _write_profile(
     profile: dict, dest_dir: pathlib.Path, source_label: str, raw: dict | None = None
 ) -> bool:
@@ -230,7 +226,7 @@ def _write_profile(
         # First line only: jsonschema follows it with the whole schema.
         log.warning("Skipping %s profile '%s': %s", source_label, name, str(exc).split("\n")[0])
         return False
-    fname = _safe_filename(name)
+    fname = safe_filename(name)
     (dest_dir / fname).write_text(json.dumps(profile, indent=2))
     if raw is not None:
         raw_dir = dest_dir.parent / "_raw" / source_label

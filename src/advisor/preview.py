@@ -30,6 +30,7 @@ from typing import Any
 from advisor import matching
 from advisor import shape as shape_mod
 from advisor import taste
+from advisor.coerce import num
 
 # Only curved ramps need sampling. A hold is two points and a linear ramp is two
 # points — drawing a straight line between them is exact, not an approximation —
@@ -50,13 +51,6 @@ _EXIT_LABELS = {
     "weight": ("g", "the cup reaches"),
     "waterPumpedInPhase": ("ml", "it has pumped"),
 }
-
-
-def _num(value: Any, default: float = 0.0) -> float:
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return default
 
 
 def _ease(fraction: float, curve: str) -> float:
@@ -85,13 +79,13 @@ def _raw_phases(raw: dict[str, Any]) -> list[dict[str, Any]]:
             continue
         target = p.get("target")
         if isinstance(target, dict):
-            start, end = _num(target.get("start")), _num(target.get("end"))
-            curve, ramp_s = target.get("curve", "LINEAR"), _num(target.get("time")) / 1000.0
+            start, end = num(target.get("start")), num(target.get("end"))
+            curve, ramp_s = target.get("curve", "LINEAR"), num(target.get("time")) / 1000.0
         else:
-            start, end, curve, ramp_s = _num(target), _num(target), "INSTANT", 0.0
+            start, end, curve, ramp_s = num(target), num(target), "INSTANT", 0.0
         stop = p.get("stopConditions") or {}
-        hold_s = _num(stop.get("time")) / 1000.0
-        exits = [(k, _num(stop.get(k))) for k in _EXIT_LABELS if _num(stop.get(k)) > 0]
+        hold_s = num(stop.get("time")) / 1000.0
+        exits = [(k, num(stop.get(k))) for k in _EXIT_LABELS if num(stop.get(k)) > 0]
         out.append({
             "kind": "flow" if str(p.get("type", "")).upper() == "FLOW" else "pressure",
             "start": start, "end": end, "curve": curve,
@@ -110,15 +104,15 @@ def _normalized_phases(profile: dict[str, Any]) -> list[dict[str, Any]]:
     """
     out, previous = [], 0.0
     for p in profile.get("phases") or []:
-        end = _num(p.get("target"))
+        end = num(p.get("target"))
         transition = str(p.get("transition", "linear")).upper()
         curve = {"INSTANT": "INSTANT", "EASE": "EASE_IN"}.get(transition, "LINEAR")
-        hold = _num(p.get("durationSeconds"))
+        hold = num(p.get("durationSeconds"))
         cond = p.get("exitCondition") or {}
         exits = []
-        if cond.get("type") in ("pressure", "flow", "weight") and _num(cond.get("value")) > 0:
+        if cond.get("type") in ("pressure", "flow", "weight") and num(cond.get("value")) > 0:
             key = {"pressure": "pressureAbove", "flow": "flowAbove", "weight": "weight"}[cond["type"]]
-            exits = [(key, _num(cond["value"]))]
+            exits = [(key, num(cond["value"]))]
         out.append({
             "kind": "flow" if p.get("type") == "flow" else "pressure",
             "start": previous, "end": end, "curve": curve,

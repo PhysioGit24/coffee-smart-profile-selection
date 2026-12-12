@@ -7,6 +7,11 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same PR makes the older run pointless.
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest

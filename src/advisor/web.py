@@ -1670,7 +1670,7 @@ class _Handler(BaseHTTPRequestHandler):
         on_machine = machine.list_profiles(self.machine_host, self.data_dir)
         names = [p["name"] for p in on_machine]
         # Read the name out of each file rather than un-mangling the filename —
-        # _safe_filename is lossy ("IUIUIU_Classic__ZA_.json").
+        # safe_filename is lossy ("IUIUIU_Classic__ZA_.json").
         library = set()
         for source in ("stock", "community"):
             d = self.data_dir / "profiles" / source

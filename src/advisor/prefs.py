@@ -24,6 +24,8 @@ import json
 import pathlib
 from typing import Any
 
+from advisor.coerce import num
+
 # Room to express a real preference, not enough to rewrite the roast-level logic.
 # At +/-3 C the five roast levels still sit in their documented order; beyond it
 # a "light" and a "dark" recommendation would cross over.
@@ -63,17 +65,10 @@ def load(data_dir: pathlib.Path | None) -> dict[str, Any]:
         "enabled": stored.get("enabled", True) is not False,
         # Clamped on read as well as on write: a hand-edited file is a realistic
         # failure mode, and this one silently biases every future shot.
-        "temperatureOffsetC": _clamp(_num(stored.get("temperatureOffsetC")),
+        "temperatureOffsetC": _clamp(num(stored.get("temperatureOffsetC")),
                                      MAX_TEMPERATURE_OFFSET_C),
-        "ratioOffset": _clamp(_num(stored.get("ratioOffset")), MAX_RATIO_OFFSET),
+        "ratioOffset": _clamp(num(stored.get("ratioOffset")), MAX_RATIO_OFFSET),
     }
-
-
-def _num(value: Any) -> float:
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return 0.0
 
 
 def save(data_dir: pathlib.Path, **fields: Any) -> dict[str, Any]:
@@ -82,9 +77,9 @@ def save(data_dir: pathlib.Path, **fields: Any) -> dict[str, Any]:
     for key in ("enabled", "temperatureOffsetC", "ratioOffset"):
         if key in fields and fields[key] is not None:
             current[key] = fields[key]
-    current["temperatureOffsetC"] = _clamp(_num(current["temperatureOffsetC"]),
+    current["temperatureOffsetC"] = _clamp(num(current["temperatureOffsetC"]),
                                            MAX_TEMPERATURE_OFFSET_C)
-    current["ratioOffset"] = _clamp(_num(current["ratioOffset"]), MAX_RATIO_OFFSET)
+    current["ratioOffset"] = _clamp(num(current["ratioOffset"]), MAX_RATIO_OFFSET)
     current["enabled"] = bool(current["enabled"])
 
     path = _path(data_dir)

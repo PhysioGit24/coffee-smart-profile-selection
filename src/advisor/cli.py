@@ -12,7 +12,8 @@ from advisor import (calibrate, coffee_input, diagnose, engine, machine, power, 
                     shots, store, sync, wsproto)
 from advisor import capture as capture_mod
 from advisor.coffee_input import VALID_PROCESSES, VALID_ROAST_LEVELS, match_process
-from advisor.validation import BoundsError, validate_coffee, validate_recommendation
+from advisor.validation import validate_coffee, validate_recommendation
+from advisor.coerce import num
 
 # Default data directory: two levels up from src/advisor/ → project root / data
 _DEFAULT_DATA_DIR = pathlib.Path(__file__).resolve().parent.parent.parent / "data"
@@ -23,14 +24,6 @@ _HOST_ENV_VAR = "GAGGIUINO_MACHINE_HOST"
 def _setup_logging(verbose: bool) -> None:
     level = logging.DEBUG if verbose else logging.WARNING
     logging.basicConfig(format="%(levelname)s: %(message)s", level=level)
-
-
-def _num(value) -> float:
-    """Firmware status values arrive as strings; coerce, defaulting to 0."""
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return 0.0
 
 
 def _resolve_machine_host(args: argparse.Namespace) -> None:
@@ -586,7 +579,7 @@ def cmd_probe(args: argparse.Namespace) -> None:
         else:
             source = "none configured"
         print(f"      weight source: {source}")
-        live_weight = _num(frame.get("weight"))
+        live_weight = num(frame.get("weight"))
         if live_weight:
             print(f"      live weight reads {live_weight:g}g — yields and stop-on-weight will work")
         else:

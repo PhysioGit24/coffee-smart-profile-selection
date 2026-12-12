@@ -139,3 +139,8 @@ def build_coffee(
         coffee["robustaPercent"] = max(0.0, min(100.0, float(robusta_percent)))
 
     return coffee
+
+
+def safe_filename(name: str) -> str:
+    """A profile or record name as a filesystem-safe ``.json`` filename."""
+    return re.sub(r"[^\w\-. ]", "_", name).strip().replace(" ", "_") + ".json"

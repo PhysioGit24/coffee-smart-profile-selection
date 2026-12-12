@@ -17,7 +17,7 @@ import re
 
 import httpx
 
-from advisor.sync import _safe_filename
+from advisor.coffee_input import safe_filename
 from advisor.validation import BoundsError, bounds_check
 
 # Firmware profile names are short, but not as short as this was guessing: the
@@ -286,7 +286,7 @@ def load_profile_file(data_dir: pathlib.Path, source: str, name: str) -> dict | 
     """Load a synced (normalized) profile from data/profiles/<source>/ by its name."""
     if source not in PROFILE_SOURCES:
         return None
-    path = data_dir / "profiles" / source / _safe_filename(name)
+    path = data_dir / "profiles" / source / safe_filename(name)
     if not path.exists():
         return None
     try:
@@ -340,7 +340,7 @@ def save_generated_profile(data_dir: pathlib.Path, profile: dict) -> str | None:
     name = (profile.get("name") or "").strip()
     if not name:
         return None
-    filename = _safe_filename(name)
+    filename = safe_filename(name)
     for sub, payload in (("generated", profile),
                          ("_raw/generated", denormalize_profile(profile))):
         d = data_dir / "profiles" / sub
@@ -353,7 +353,7 @@ def load_raw_profile(data_dir: pathlib.Path, source: str, name: str) -> dict | N
     """Load the preserved firmware-format profile (for pushing), or None if not synced."""
     if source not in PROFILE_SOURCES:
         return None
-    path = data_dir / "profiles" / "_raw" / source / _safe_filename(name)
+    path = data_dir / "profiles" / "_raw" / source / safe_filename(name)
     if not path.exists():
         return None
     try:
