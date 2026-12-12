@@ -1,5 +1,11 @@
 # ☕ Gaggiuino Profile Advisor
 
+<p align="center">
+  <img src="docs/images/demo.gif" width="420" alt="Entering a coffee, getting a recommended profile with the reasons, confirming the push, watching the shot live, then rating it and getting one change to make next.">
+  <br>
+  <em>From a bag of coffee to one thing to change next. Demo coffee, simulated machine.</em>
+</p>
+
 Recommend the right [Gaggiuino](https://gaggiuino.com/) espresso **profile** for a
 bag of coffee — from the roast level, process, origin, altitude and freshness — and
 explain *why*, not just hand you a name. Then, on request, push that profile to the
@@ -9,6 +15,9 @@ every shot you pull so the tool learns what actually worked.
 Built for a Gaggia Classic running a Gaggiuino Gen 3 build (STM32U585 + ESP32-S3),
 reachable over the LAN at `gaggiuino.local`. Pure Python, plain-JSON data, no
 database, minimal dependencies.
+
+**[Install it](#start-here)** · **[Read the case study](docs/case-study.md)**: the
+problem, what was left out and why, and how it was built by directing AI agents.
 
 > ⚠️ **This drives a mains-voltage machine with a boiler.** Every write path is
 > bounds-checked, defaults to a dry run, and requires an explicit confirmation. It
