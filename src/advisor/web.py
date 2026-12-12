@@ -104,7 +104,7 @@ _PAGE = """<!doctype html>
   .ovrf .was { display:block; color:var(--muted); font-size:11px; margin-top:3px; min-height:14px; }
   .ovrf input.changed { border-color:var(--accent); color:var(--accent); }
   .ovrRemember { display:block; color:var(--muted); font-size:12px; margin:6px 0 10px; }
-  .ovrRemember input { margin-inline-end:6px; }
+  .ovrRemember input { width:auto; margin-inline-end:6px; }
 
   /* profile comparison */
   .simcard { background:var(--panel); border:1px solid var(--line); border-radius:var(--r);
