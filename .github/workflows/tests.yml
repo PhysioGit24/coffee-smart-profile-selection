@@ -26,10 +26,13 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: pyproject.toml
+          cache-dependency-path: requirements-lock.txt
 
+      # Exact versions, checked against their hashes. See CONTRIBUTING.md.
       - name: Install
-        run: pip install -e ".[roast]"
+        run: |
+          pip install --require-hashes -r requirements-lock.txt
+          pip install --no-deps --no-build-isolation -e .
 
       # data/profiles/ is git-ignored, but the tests read community profiles
       # from it. There is no machine in CI, so skip the stock half.
@@ -49,15 +52,12 @@ jobs:
         with:
           python-version: "3.12"
 
-      # Includes the optional extras, because the Docker image installs them.
-      - name: Install the app and pip-audit
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e ".[power,roast]" pip-audit==2.10.1
+      - name: Install pip-audit from the lock file
+        run: pip install --require-hashes -r requirements-lock.txt
 
-      # The app itself isn't on PyPI, so there is nothing to look up for it.
+      # The lock file includes the optional extras the Docker image installs.
       - name: Check dependencies for known vulnerabilities
-        run: pip-audit --skip-editable
+        run: pip-audit -r requirements-lock.txt --require-hashes --disable-pip
 
   docker:
     runs-on: ubuntu-latest

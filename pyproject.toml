@@ -31,6 +31,10 @@ power = [
 # and the test suite exercises it on synthetic buffers.
 roast = ["pillow>=10"]
 
+# What CI needs on top of the app. Pinned with everything else in
+# requirements-lock.txt; see CONTRIBUTING.md.
+ci = ["pip-audit>=2.10"]
+
 [project.scripts]
 recommend = "advisor.cli:main"
 
