@@ -1,10 +1,78 @@
 # ☕ Gaggiuino Profile Advisor
 
 <p align="center">
+  <strong>Tells you which espresso profile to use for a new bag of coffee, and why. After the shot, it names the one thing to change next.</strong>
+</p>
+
+<p align="center">
   <img src="docs/images/demo.gif" width="420" alt="Entering a coffee, getting a recommended profile with the reasons, confirming the push, watching the shot live, then rating it and getting one change to make next.">
   <br>
   <em>From a bag of coffee to one thing to change next. Demo coffee, simulated machine.</em>
 </p>
+
+**The problem.** A [Gaggiuino](https://gaggiuino.com/) makes a home espresso machine
+programmable, with dozens of brewing profiles to choose from. It doesn't say which one
+suits a new bag, or what to change after a bad shot.
+
+**Who it's for.** Gaggiuino owners who buy different coffees and want a sensible first
+shot. So far it has had one real user, me, on one machine.
+
+**Why it matters.** The usual answer is trial and error. Each failed try costs a dose of
+good coffee, and the reasoning is forgotten by the next bag.
+
+**[Read the case study](docs/case-study.md)** · **[Install it](#start-here)**
+
+## Decisions and trade-offs
+
+- **Runs at home, not hosted.** A server on the internet can't reach a machine on a home
+  network, and recording shots needs a program that is always on. The real problem was a
+  hard install, so it now starts with one Docker command.
+- **Fixed rules, not an ML model.** There was almost no data on which shots turned out
+  well, so a trained model would have been guessing. Rules can be explained, and the
+  explanation is the product.
+- **A person confirms every profile it sends.** Recommending and acting are separate
+  steps, so nothing is sent automatically.
+- **Profiles only, never the machine's own settings.** A bug in a coffee tool should not
+  be able to change how a boiler is controlled.
+
+The [case study](docs/case-study.md) has the full reasoning, and the bug that taught me
+the most.
+
+## Security
+
+The app controls a machine with a boiler, and its web page has no login: being on the
+home network is the permission. The main risks are handled like this:
+
+- **Other websites can't send it commands.** A review before publishing found that a
+  malicious page open in my browser could have done that. Now every POST goes through
+  [`web.refusal()`](src/advisor/web.py), which rejects cross-site requests.
+- **DNS rebinding is blocked.** A site can point its own domain at a device on your
+  network to look local. The same check refuses any host name that isn't a local one,
+  unless you list it yourself. [A test](tests/test_integration.py) covers both attacks.
+- **Sending a profile takes a confirmation.** The default is a dry run that shows what
+  would change.
+- **Unsafe values are refused.** A profile outside 85–98 °C, 0–12 bar or 0–10 ml/s is
+  blocked, and the final temperature and weight are checked again just before sending.
+
+What this doesn't cover: anyone already on your network can use the app. Keep it at home
+and don't forward its port. More under [Safety](#safety).
+
+## Success metrics
+
+**Not measured yet.** I don't know whether the recommendations beat picking a profile by
+habit. These two numbers would show it:
+
+| Metric | What it would show | Current value |
+|---|---|---|
+| Share of recommended profiles brewed without changing the profile or its settings | Whether the recommendation is trusted as it stands | `TODO(Eshed): not measured yet` |
+| Average rating (1–5) of the first shot on each new bag | Whether the starting point is a good one | `TODO(Eshed): not measured yet` |
+
+Both need more rated shots. Of the 48 recorded when the case study was written, 8 had a
+rating.
+
+---
+
+## About the app
 
 Recommend the right [Gaggiuino](https://gaggiuino.com/) espresso **profile** for a
 bag of coffee — from the roast level, process, origin, altitude and freshness — and
@@ -15,9 +83,6 @@ every shot you pull so the tool learns what actually worked.
 Built for a Gaggia Classic running a Gaggiuino Gen 3 build (STM32U585 + ESP32-S3),
 reachable over the LAN at `gaggiuino.local`. Pure Python, plain-JSON data, no
 database, minimal dependencies.
-
-**[Install it](#start-here)** · **[Read the case study](docs/case-study.md)**: the
-problem, what was left out and why, and how it was built by directing AI agents.
 
 > ⚠️ **This drives a mains-voltage machine with a boiler.** Every write path is
 > bounds-checked, defaults to a dry run, and requires an explicit confirmation. It
