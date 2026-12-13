@@ -1,5 +1,7 @@
 # ☕ Gaggiuino Profile Advisor
 
+[![Tests](https://github.com/PhysioGit24/gaggiuino-profile-advisor/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/PhysioGit24/gaggiuino-profile-advisor/actions/workflows/tests.yml)
+
 <p align="center">
   <img src="docs/images/demo.gif" width="420" alt="Entering a coffee, getting a recommended profile with the reasons, confirming the push, watching the shot live, then rating it and getting one change to make next.">
   <br>
