@@ -544,7 +544,9 @@ and the design trade-offs — see **[`docs/DESIGN.md`](docs/DESIGN.md)**.
 - **Later:** a separate Bayesian-optimization loop that consumes this tool's output as
   a cold-start prior and learns each bean's ideal profile from rated shots.
 
-See [`docs/SPEC.md`](docs/SPEC.md) for the full phasing and acceptance criteria.
+See [`docs/ROADMAP.md`](docs/ROADMAP.md) for each item in detail,
+[`docs/SPEC.md`](docs/SPEC.md) for the full phasing and acceptance criteria, and
+[`CHANGELOG.md`](CHANGELOG.md) for what has been released.
 
 ## License
 
