@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/demo.gif" width="420" alt="Entering a coffee, getting a recommended profile with the reasons, confirming the push, watching the shot live, then rating it and getting one change to make next.">
+  <img src="docs/images/demo.gif" width="280" alt="Entering a coffee, getting a recommended profile with the reasons, confirming the push, watching the shot live, then rating it and getting one change to make next.">
   <br>
   <em>From a bag of coffee to one thing to change next. Demo coffee, simulated machine.</em>
 </p>
