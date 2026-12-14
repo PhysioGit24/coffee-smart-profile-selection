@@ -211,10 +211,11 @@ class PowerGuard:
                 self._last_error = reason
             return None
         with self._lock:
-            if self._on is None and state:
-                # Adopt a plug that was already on rather than switching anything.
+            if state and not self._on:
+                # Already on at startup, or switched on from the phone app or at
+                # the wall. Either way somebody just wanted it on.
                 self._last_activity = time.monotonic()
-                log.info("Machine was already powered on; starting the idle timer.")
+                log.info("Machine is powered on; starting the idle timer.")
             self._on = state
             self._reachable = True
             self._last_error = None
@@ -259,8 +260,10 @@ class PowerGuard:
             )
             try:
                 self.plug.set(False)  # type: ignore[union-attr]
-                with self._lock:
-                    self._on = False
+                # Ask, don't assume: believing a switch-off that didn't happen
+                # would make the next check look like somebody switching it on,
+                # and leave a boiler hot for another full timeout.
+                self.refresh()
             except Exception as exc:
                 log.error("Auto-off failed: %s", exc)
 
