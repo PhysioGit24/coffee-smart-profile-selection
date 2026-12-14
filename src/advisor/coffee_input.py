@@ -141,6 +141,12 @@ def build_coffee(
     return coffee
 
 
+def is_plain_id(value) -> bool:
+    """Can this name a file in its own folder, and nothing outside it?"""
+    return (isinstance(value, str) and bool(value) and not value.startswith(".")
+            and not set(value) & set("/\\\0"))
+
+
 def safe_filename(name: str) -> str:
     """A profile or record name as a filesystem-safe ``.json`` filename."""
     return re.sub(r"[^\w\-. ]", "_", name).strip().replace(" ", "_") + ".json"

@@ -24,6 +24,7 @@ import json
 import pathlib
 from typing import Any
 
+from advisor import jsonfile
 from advisor.coerce import num
 
 # Room to express a real preference, not enough to rewrite the roast-level logic.
@@ -82,9 +83,7 @@ def save(data_dir: pathlib.Path, **fields: Any) -> dict[str, Any]:
     current["ratioOffset"] = _clamp(num(current["ratioOffset"]), MAX_RATIO_OFFSET)
     current["enabled"] = bool(current["enabled"])
 
-    path = _path(data_dir)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(current, ensure_ascii=False, indent=2))
+    jsonfile.write(_path(data_dir), current)
     return current
 
 
