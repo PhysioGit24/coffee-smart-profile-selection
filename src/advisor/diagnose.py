@@ -77,12 +77,13 @@ def thresholds(data_dir=None) -> dict[str, float]:
         return shipped
 
 
-# Taste words, mined from free-text notes. Substring matching, like
-# matching._AROMATIC_HINTS. Deliberately small: these are the words that change
-# which way the grinder moves.
+# Taste words, mined from free-text notes. Whole words, give or take an ending
+# ("sourness", "thinner"), so "nothing" isn't thin and "started" isn't tart.
+# Deliberately small: these are the words that change which way the grinder moves.
 _TASTE_HINTS: dict[str, tuple[str, ...]] = {
-    "sour": ("sour", "acidic", "sharp", "tart", "lemony", "vinegar", "salty", "underextract"),
-    "bitter": ("bitter", "ashy", "burnt", "harsh", "overextract"),
+    "sour": ("sour", "acidic", "sharp", "tart", "lemony", "vinegar", "vinegary", "salty",
+             "under[- ]?extract"),
+    "bitter": ("bitter", "ashy", "burnt", "harsh", "over[- ]?extract"),
     # Astringency is a *tactile* drying, not a taste, and it comes from
     # polyphenols, excess fines and stale lipids rather than from too much
     # extraction. It used to live in "bitter", which sent an on-time astringent
@@ -97,6 +98,16 @@ _TASTE_HINTS: dict[str, tuple[str, ...]] = {
     "stale": ("papery", "cardboard", "stale", "faded", "oxidised", "oxidized"),
     "good": ("balanced", "sweet", "great", "lovely", "delicious", "spot on", "perfect"),
 }
+
+
+_ENDING = r"(?:ness|ish|er|est|ed|ion|ly|y|ner|ter)?"
+_FILLER = r"(?:(?:so|too|very|really|that|as|overly|particularly|any|at all|a|bit|the|quite|all)\s+)*"
+# "not bitter", "wasn't too sour", "no bitterness", and the second half of
+# "not sour or bitter". Not "not sour but bitter", which does mean bitter.
+_NEGATED = (r"(?:(?:\b(?:not|no|never|without|nor|neither|hardly|cannot|isnt|wasnt|doesnt|didnt)|\w+n['’]t)\s+" + _FILLER
+            + r"(?:\w+\s+(?:or|nor)\s+" + _FILLER + r")?)?")
+_TASTE_RES = {label: re.compile(rf"({_NEGATED})\b(?:{'|'.join(words)}){_ENDING}\b")
+              for label, words in _TASTE_HINTS.items()}
 
 
 def _nums(seq) -> list[float]:
@@ -123,7 +134,8 @@ def taste_from_notes(notes: str | None) -> set[str]:
     if not notes:
         return set()
     text = re.sub(r"\s+", " ", str(notes).lower())
-    return {label for label, words in _TASTE_HINTS.items() if any(w in text for w in words)}
+    return {label for label, pattern in _TASTE_RES.items()
+            if any(not m.group(1) for m in pattern.finditer(text))}
 
 
 def derive_flow(trace: dict[str, Any], smooth: int = 5) -> list[float | None]:
