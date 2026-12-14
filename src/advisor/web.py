@@ -903,14 +903,19 @@ function checkOverrides() {
   $(id).onchange = () => { if (checkOverrides() && pending) refreshPushPreview(); };
 });
 
-async function openPush(name, source, params) {
-  pending = {name, source, coffeeName:lastCoffeeName, coffeeRoaster:lastCoffeeRoaster, ...(params||{})};
+// `bean` is who the push is for. Passed in rather than read from the page's
+// recommendation, which may be for another bean.
+let pendingBeanId = null;
+async function openPush(name, source, params, bean) {
+  bean = bean || {id: lastSavedId, name: lastCoffeeName, roaster: lastCoffeeRoaster};
+  pendingBeanId = bean.id || null;
+  pending = {name, source, coffeeName: bean.name, coffeeRoaster: bean.roaster, ...(params||{})};
   recommendedParams = {...(params || {})};
   $("ovrTemp").value = params && params.temperature != null ? params.temperature : "";
   $("ovrDose").value = params && params.doseGrams != null ? params.doseGrams : "";
   $("ovrYield").value = params && params.yieldGrams != null ? params.yieldGrams : "";
   $("ovrRemember").checked = false;
-  $("ovrRemember").parentElement.style.display = lastSavedId ? "" : "none";
+  $("ovrRemember").parentElement.style.display = pendingBeanId ? "" : "none";
   $("ovrErr").textContent = "";
   checkOverrides();
   $("modalResult").innerHTML = ""; $("modalConfirm").disabled = false;
@@ -938,7 +943,7 @@ async function refreshPushPreview() {
 $("modalConfirm").onclick = async () => {
   if (!checkOverrides()) return;
   $("modalConfirm").disabled = true;
-  const remember = $("ovrRemember").checked && lastSavedId ? lastSavedId : null;
+  const remember = $("ovrRemember").checked ? pendingBeanId : null;
   const res = await fetch("/api/apply", {method:"POST", headers:{"Content-Type":"application/json"},
     body: JSON.stringify({...pending, ...overrideParams(), rememberFor: remember, confirm:true})});
   const d = await res.json();
@@ -1313,10 +1318,9 @@ function applyFix(s) {
   // The bean's full name, so the fix replaces its profile instead of adding one
   // that has lost the roaster.
   const c = savedCoffees.find(x => x.id === s.coffeeId);
-  lastCoffeeName = c ? c.name : (s.coffeeName || ""); lastCoffeeRoaster = c ? (c.roaster || "") : "";
-  lastSavedId = c ? c.id : null;
   openPush(s.profileName, s.profileSource || "community",
-           {temperature: sug.temperature, yieldGrams: sug.yieldGrams});
+           {temperature: sug.temperature, yieldGrams: sug.yieldGrams},
+           c ? {id: c.id, name: c.name, roaster: c.roaster || ""} : {name: s.coffeeName || "", roaster: ""});
 }
 
 async function assignShot(ts) {

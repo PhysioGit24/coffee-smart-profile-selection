@@ -26,6 +26,8 @@ import threading
 import time
 from typing import Any
 
+from advisor import jsonfile
+
 log = logging.getLogger(__name__)
 
 # Cut power after this long with no deliberate activity. The UI polls
@@ -63,8 +65,7 @@ def load_config(data_dir: pathlib.Path) -> dict[str, Any] | None:
 
 def save_config(data_dir: pathlib.Path, cfg: dict[str, Any]) -> pathlib.Path:
     path = config_path(data_dir)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(cfg, indent=2))
+    jsonfile.write(path, cfg)
     # The file holds a device credential; keep it owner-only.
     try:
         path.chmod(0o600)
@@ -119,7 +120,12 @@ class SmartPlug:
 
     def is_on(self) -> bool:
         dps = self._status().get("dps", {})
-        return bool(dps.get(self.switch_dp, dps.get("1", False)))
+        # Some replies carry only the power meter. That isn't "off": reading it so
+        # would make the next reply look like a switch-on and restart the timer.
+        state = dps.get(self.switch_dp, dps.get("1"))
+        if state is None:
+            raise PlugUnavailable("the plug answered without its on/off state")
+        return bool(state)
 
     def set(self, on: bool) -> bool:
         """Switch the plug and return the state it reports afterwards."""

@@ -615,7 +615,11 @@ def push_prepared(prepared: dict) -> dict:
     plan, name = prepared["plan"], prepared["newName"]
     result = push_profile(
         prepared["host"], prepared["source"], prepared["libraryProfile"], prepared["raw"],
-        name, prepared["params"], replace_ids=plan["replaceIds"] if plan else None)
+        name, prepared["params"],
+        # Only what was shown. Left to look for itself, push_profile would delete
+        # a profile of this name that an offline preview couldn't see.
+        replace=bool(plan and plan["replaceIds"]),
+        replace_ids=plan["replaceIds"] if plan else None)
     if plan:
         result.update(action=plan["action"], name=name)
     if result["status"] == "pushed":

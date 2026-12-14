@@ -30,6 +30,7 @@ import json
 import pathlib
 from typing import Any
 
+from advisor import jsonfile
 from advisor import colorimetry as C
 from advisor.coffee_input import safe_filename
 
@@ -468,7 +469,7 @@ def _dir(data_dir: pathlib.Path, kind: str) -> pathlib.Path:
 
 
 def _write(path: pathlib.Path, payload: dict[str, Any]) -> None:
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2))
+    jsonfile.write(path, payload)
 
 
 def _read_all(data_dir: pathlib.Path, kind: str) -> list[dict[str, Any]]:

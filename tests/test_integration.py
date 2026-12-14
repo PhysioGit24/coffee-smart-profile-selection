@@ -602,6 +602,24 @@ def test_a_dropped_connection_mid_frame_does_not_spin():
     assert [len(p) for _, _, p in out] == [200]
 
 
+def test_a_push_deletes_only_what_the_preview_named():
+    """Previewed while the machine was off, confirmed once it was on."""
+    from advisor import sync
+
+    httpd, host = mock_gaggiuino.start_in_thread()
+    httpd.state.add_profile({"name": "Bean", "waterTemperature": 93, "phases": []})
+    data_dir = pathlib.Path(tempfile.mkdtemp())
+    raw = json.loads(BLOOMING_RAW.read_text())
+    folder = data_dir / "profiles" / "community"
+    folder.mkdir(parents=True)
+    sync._write_profile(sync.normalize_profile(raw, "community"), folder, "community", raw=raw)
+    prepared = machine.prepare_push("127.0.0.1:9", data_dir, "community", raw["name"], "Bean",
+                                    {"yieldGrams": 45})
+    assert "Replaces" not in machine.describe_push(prepared)
+    assert machine.push_prepared({**prepared, "host": host})["status"] == "pushed"
+    assert sum(p["name"] == "Bean" for p in httpd.state.profiles) == 2, "nobody agreed to a delete"
+
+
 def _run():
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     failed = 0

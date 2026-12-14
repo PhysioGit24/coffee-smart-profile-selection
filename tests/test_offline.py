@@ -813,6 +813,40 @@ def test_a_snapshot_without_pump_flow_means_the_pump_stopped():
         machine.ws_frames = real
 
 
+def test_a_plug_reply_without_the_switch_is_not_a_switch_off():
+    class Meter:
+        def status(self):
+            return {"dps": {"18": 5}}
+
+    plug = power.SmartPlug("id", "ip", "key")
+    plug._dev = Meter()
+    g = power.PowerGuard(plug)
+    g._on, g._last_activity = True, time.monotonic() - 1000
+    assert g.refresh() is None and g._on is True
+    plug._dev.status = lambda: {"dps": {"1": True}}
+    g.refresh()
+    assert g.snapshot()["idleSeconds"] >= 1000, "one odd reply put off the auto-off"
+
+
+def test_one_unsavable_shot_does_not_hold_up_another_bean():
+    with tempfile.TemporaryDirectory() as tmp:
+        data = pathlib.Path(tmp)
+        w = capture.Watcher(data, "x")
+        w._unsaved = [("../bad", {"timestamp": "1"}), ("good", {"timestamp": "2"})]
+        w._save_pending()
+        assert len(shots.list_shots(data, "good")) == 1 and len(w._unsaved) == 1
+        assert w._warnings()[0]["kind"] == "saveFailed"
+
+
+def test_a_fix_for_one_bean_leaves_the_recommendation_alone():
+    from advisor import web
+
+    js = web._PAGE
+    fix = js[js.index("function applyFix("):js.index("async function assignShot(")]
+    for name in ("lastSavedId", "lastCoffeeName", "lastCoffeeRoaster"):
+        assert name not in fix, f"applyFix must hand openPush its own bean, not touch {name}"
+
+
 def _run():
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     failed = 0

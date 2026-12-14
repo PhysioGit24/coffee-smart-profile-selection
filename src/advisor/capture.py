@@ -1057,8 +1057,8 @@ class Watcher:
 
         A full disk must not cost the shot, nor the thread that records the next.
         """
-        while self._unsaved:
-            coffee_id, shot = self._unsaved[0]
+        waiting, self._unsaved = self._unsaved, []
+        for coffee_id, shot in waiting:
             try:
                 cid = shots.save_shot(self.data_dir, coffee_id, shot)
             except Exception as exc:
@@ -1067,11 +1067,12 @@ class Watcher:
                     log.error("Couldn't save a shot (%s) — keeping it and trying again.", reason)
                 self._save_error = reason
                 self._save_retry_at = time.monotonic() + SAVE_RETRY_S
-                return
-            self._unsaved.pop(0)
-            self._save_error = None
+                self._unsaved.append((coffee_id, shot))    # one bad file mustn't hold up the rest
+                continue
             with self._lock:
                 self._last_shot = shots.shot_summary({**shot, "coffeeId": cid})
+        if not self._unsaved:
+            self._save_error = None
 
     def _run(self) -> None:
         while not self._stop.is_set():

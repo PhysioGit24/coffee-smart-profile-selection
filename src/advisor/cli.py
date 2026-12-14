@@ -292,7 +292,8 @@ def cmd_coffees(args: argparse.Namespace) -> None:
         if store.delete_coffee(data_dir, args.delete):
             print(f"Deleted '{args.delete}' from your coffee library.")
         else:
-            print(f"No saved coffee matched '{args.delete}'.", file=sys.stderr)
+            print(f"'{args.delete}' doesn't match exactly one saved coffee. "
+                  "Run `recommend coffees` and use its id.", file=sys.stderr)
             sys.exit(1)
         return
 

@@ -83,7 +83,8 @@ def thresholds(data_dir=None) -> dict[str, float]:
 _TASTE_HINTS: dict[str, tuple[str, ...]] = {
     "sour": ("sour", "acidic", "sharp", "tart", "lemony", "vinegar", "vinegary", "salty",
              "under[- ]?extract"),
-    "bitter": ("bitter", "ashy", "burnt", "harsh", "over[- ]?extract"),
+    "bitter": ("bitter", "ashy", "burnt", "harsh", "over[- ]?extract",
+               "bittersweet", "bitter-sweet"),
     # Astringency is a *tactile* drying, not a taste, and it comes from
     # polyphenols, excess fines and stale lipids rather than from too much
     # extraction. It used to live in "bitter", which sent an on-time astringent
