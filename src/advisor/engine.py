@@ -224,6 +224,17 @@ def _usable_shot(data_dir: pathlib.Path | None, coffee: dict[str, Any]) -> dict[
     return None
 
 
+def _library_source(data_dir: pathlib.Path, shot: dict[str, Any]) -> str:
+    """Which local library holds the profile a shot ran on. The shot itself says
+    "machine", which nothing can be loaded or pushed from."""
+    from advisor import machine
+
+    source, name = shot.get("profileSource") or "", shot["profileName"]
+    if machine.load_profile_file(data_dir, source, name) is not None:
+        return source
+    return machine.profile_source_of(data_dir, name) or "machine"
+
+
 def _history_note(shot: dict[str, Any]) -> str:
     """Plain sentence describing the shot we're reusing."""
     when = shot.get("timestamp", "a previous session")
@@ -673,7 +684,7 @@ def recommend(
 
     if shot:
         confidence = "high"
-        rec_profile = {"name": shot["profileName"], "source": shot.get("profileSource") or "stock"}
+        rec_profile = {"name": shot["profileName"], "source": _library_source(data_dir, shot)}
         chosen_shape = next((r["shape"] for r in ranked if r["name"] == shot["profileName"]), None)
         parts.insert(0, _history_note(shot))
     elif winner is None:

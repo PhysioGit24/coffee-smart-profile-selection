@@ -14,6 +14,7 @@ data/profiles/community/*.json
 data/profiles/_raw/
 # Profiles this tool generates for your beans — yours, not the repo's.
 data/profiles/generated/
+data/profiles/pushed/
 data/shots/
 data/state/
 # Roast measurements and reference captures — local, and tied to one camera

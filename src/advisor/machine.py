@@ -12,13 +12,17 @@ it. Uses raw httpx — no gaggiuino_api dependency.
 
 import copy
 import json
+import logging
 import pathlib
 import re
 
 import httpx
 
+from advisor import jsonfile, validation
 from advisor.coffee_input import safe_filename
-from advisor.validation import BoundsError, bounds_check
+from advisor.validation import BoundsError, bounds_check, bounds_check_raw
+
+log = logging.getLogger(__name__)
 
 # Firmware profile names are short, but not as short as this was guessing: the
 # machine (firmware 15a737d) happily holds "Adaptive Light Roast v3 (community)"
@@ -275,11 +279,15 @@ def plan_push(host: str, base_name: str, body: dict,
     }
 
 
-# Where a profile can come from. "generated" is this project's own output,
-# written to disk by save_generated_profile so that pushing it, and later
-# diagnosing a shot pulled on it, both go through the ordinary by-name lookup
-# instead of a parallel path.
-PROFILE_SOURCES = ("stock", "community", "generated")
+# Where a profile can come from, in the order a bare name is looked up.
+# "pushed" is what this app last sent to the machine under that name. It comes
+# first because a push renames the profile after the bean, and the profile
+# generated for a bean carries the bean's name too: without a copy of what was
+# sent, a shot would be judged against one that never ran.
+# "generated" is this project's own output, written to disk by
+# save_generated_profile so that pushing it, and later diagnosing a shot pulled
+# on it, both go through the ordinary by-name lookup instead of a parallel path.
+PROFILE_SOURCES = ("pushed", "stock", "community", "generated")
 
 
 def load_profile_file(data_dir: pathlib.Path, source: str, name: str) -> dict | None:
@@ -340,13 +348,14 @@ def save_generated_profile(data_dir: pathlib.Path, profile: dict) -> str | None:
     name = (profile.get("name") or "").strip()
     if not name:
         return None
-    filename = safe_filename(name)
-    for sub, payload in (("generated", profile),
-                         ("_raw/generated", denormalize_profile(profile))):
-        d = data_dir / "profiles" / sub
-        d.mkdir(parents=True, exist_ok=True)
-        (d / filename).write_text(json.dumps(payload, ensure_ascii=False, indent=2))
+    _save_both(data_dir, "generated", name, profile, denormalize_profile(profile))
     return name
+
+
+def _save_both(data_dir: pathlib.Path, source: str, name: str, normalized: dict, raw: dict) -> None:
+    folder = data_dir / "profiles"
+    jsonfile.write(folder / source / safe_filename(name), normalized)
+    jsonfile.write(folder / "_raw" / source / safe_filename(name), raw)
 
 
 def load_raw_profile(data_dir: pathlib.Path, source: str, name: str) -> dict | None:
@@ -394,15 +403,25 @@ def list_profiles(host: str, data_dir: pathlib.Path | None = None) -> list[dict]
             "selected": str(selected).strip().lower() == "true" if selected is not None else False,
         })
     if cache and out:
-        cache.parent.mkdir(parents=True, exist_ok=True)
-        cache.write_text(json.dumps(out, ensure_ascii=False, indent=2))
+        jsonfile.write(cache, out)
     return out
 
 
-def check(profile: dict) -> tuple[bool, str]:
-    """Run the safety bounds check on a normalized profile. Returns (ok, message)."""
+def check(profile: dict, body: dict | None = None) -> tuple[bool, str]:
+    """Run the safety bounds check. Returns (ok, message).
+
+    `body` is the firmware JSON about to be sent. Pass it whenever there is one:
+    the normalized profile leaves out some of what the machine will act on.
+    """
     try:
         bounds_check(profile)
+        if body is not None:
+            bounds_check_raw(body)
+            # Fine in a library, where the push fills it in; not in what is sent.
+            weight = (body.get("globalStopConditions") or {}).get("weight")
+            validation.within("target weight", weight, 0, validation.WEIGHT_MAX, "g")
+            if weight is not None and float(weight) == 0:
+                raise BoundsError("there is no target weight to stop the shot at")
         return True, "Within safe bounds (85–98°C, 0–12 bar, 0–10 ml/s)."
     except BoundsError as exc:
         return False, f"BLOCKED — {exc}"
@@ -515,6 +534,100 @@ def delete_profile(host: str, profile_id, confirm: bool = False,
         return {"status": "error", "message": f"Couldn't delete profile {profile_id}: {exc}"}
 
 
+def prepare_push(
+    host: str,
+    data_dir: pathlib.Path,
+    source: str,
+    name: str,
+    bean_name: str = "",
+    params: dict | None = None,
+) -> dict | None:
+    """Everything a person needs to see before saying yes. Sends nothing.
+
+    The web page and the command line both confirm against this and then hand it
+    to `push_prepared`, so what is shown, what is checked and what is sent are
+    the same thing. None if no local library holds the profile.
+
+    `profile` is the final version, with the numbers in `params` already in it.
+    """
+    from advisor.sync import normalize_profile
+
+    if load_profile_file(data_dir, source, name) is None:
+        # A shot remembers its profile as "machine", which is not a library.
+        source = profile_source_of(data_dir, name) or ""
+    profile = load_profile_file(data_dir, source, name)
+    if profile is None:
+        return None
+    raw = load_raw_profile(data_dir, source, name)
+    prepared = {"host": host, "dataDir": data_dir, "source": source, "raw": raw,
+                "params": params, "libraryProfile": profile, "profile": profile,
+                "newName": bean_name or name, "summary": "", "plan": None}
+    if raw is None:
+        prepared["boundsOk"], prepared["bounds"] = check(profile)
+        return prepared
+
+    body, prepared["summary"] = build_push_body(raw, bean_name or name, params)
+    prepared["boundsOk"], prepared["bounds"] = check(profile, body)
+    if not prepared["boundsOk"]:
+        return prepared
+    try:
+        plan = plan_push(host, bean_name or name, body, data_dir)
+    except Exception:       # a machine we can't compare with must not block the preview
+        log.exception("couldn't plan the push")
+        plan = {"action": "create", "name": bean_name or name, "replaceIds": [],
+                "version": 1, "diff": {"params": [], "structural": []}, "family": []}
+    prepared["plan"], prepared["newName"] = plan, plan["name"]
+    prepared["profile"] = {**normalize_profile(body, source), "name": plan["name"]}
+    return prepared
+
+
+def describe_push(prepared: dict) -> str:
+    """What saying yes will do, in a sentence or two."""
+    host, summary, plan = prepared["host"], prepared["summary"], prepared["plan"]
+    if not prepared["boundsOk"]:
+        return "Nothing will be sent."
+    if plan is None:
+        return (f"Can't push yet — the firmware version of '{prepared['libraryProfile']['name']}' "
+                "isn't stored locally. Run `recommend sync` (re-sync) first.")
+    changed = summary != "no parameter changes"
+    diff = describe_diff(plan["diff"])
+    if plan["action"] == "replace":
+        will = (f"Replaces '{plan['name']}' on {host} — " + (diff or "no measurable change")
+                + ". Same shot, new settings, so it overwrites rather than "
+                  "leaving you two profiles with the same name.")
+    elif plan["action"] == "newVersion":
+        will = (f"Creates '{plan['name']}' on {host} — a different "
+                f"shot from '{plan['family'][-1]['name']}'" + (f" ({diff})" if diff else "")
+                + ". Both stay on the machine.")
+    else:
+        will = (f"Import to {host} as '{plan['name']}'" + (f" — {summary}" if changed else "")
+                + " and select it.")
+    # Always state the numbers actually being baked in. The replace/newVersion
+    # wording describes the *shot*, and on its own it would leave a temperature
+    # you just typed unconfirmed anywhere on screen.
+    return will + (f" Sending {summary}." if changed else "")
+
+
+def push_prepared(prepared: dict) -> dict:
+    """Send what `prepare_push` described. Caller must have confirmed."""
+    if not prepared["boundsOk"]:
+        return {"status": "blocked", "message": prepared["bounds"]}
+    plan, name = prepared["plan"], prepared["newName"]
+    result = push_profile(
+        prepared["host"], prepared["source"], prepared["libraryProfile"], prepared["raw"],
+        name, prepared["params"], replace_ids=plan["replaceIds"] if plan else None)
+    if plan:
+        result.update(action=plan["action"], name=name)
+    if result["status"] == "pushed":
+        body, _ = build_push_body(prepared["raw"], name, prepared["params"])
+        try:
+            _save_both(prepared["dataDir"], "pushed", name,
+                       {**prepared["profile"], "source": "pushed"}, body)
+        except OSError as exc:     # it is on the machine either way; say both
+            result["message"] += f" (Couldn't keep a local copy: {exc})"
+    return result
+
+
 def push_profile(
     host: str,
     source: str,
@@ -549,13 +662,10 @@ def push_profile(
 
     body, summary = build_push_body(raw, new_name, params)
 
-    # Bounds-check the FINAL overridden values before sending anything.
-    final_temp = body.get("waterTemperature")
-    if final_temp is not None and not (85.0 <= float(final_temp) <= 98.0):
-        return {"status": "blocked", "message": f"BLOCKED — temperature {final_temp}°C is outside 85–98°C."}
-    final_weight = (body.get("globalStopConditions") or {}).get("weight")
-    if final_weight is not None and not (0 < float(final_weight) <= 150):
-        return {"status": "blocked", "message": f"BLOCKED — target weight {final_weight}g is outside 0–150 g."}
+    # Bounds-check the FINAL body, every number in it, before sending anything.
+    ok, msg = check(normalized, body)
+    if not ok:
+        return {"status": "blocked", "message": msg}
 
     base = f"http://{host}"
     try:
@@ -709,44 +819,37 @@ def ws_listen(host: str, seconds: float = 60.0, path: str = WS_PATH,
 
         data, deadline = rest, started + seconds
 
-        def _wait() -> float:
-            left = deadline - time.monotonic()
-            return max(0.1, min(recv_timeout, left) if recv_timeout else left)
+        def _fill(size: int) -> bool:
+            """Read until `data` holds `size` bytes. False: closed, or out of time."""
+            nonlocal data
+            while len(data) < size:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    return False
+                sock.settimeout(max(0.1, min(recv_timeout, left) if recv_timeout else left))
+                try:
+                    chunk = sock.recv(16384)
+                except TimeoutError:
+                    continue          # idle, or paused mid-frame: not a failure
+                except OSError:
+                    return False
+                if not chunk:
+                    return False
+                data += chunk
+            return True
 
         while time.monotonic() < deadline:
-            while len(data) < 2:
-                if time.monotonic() >= deadline:
-                    return
-                sock.settimeout(_wait())
-                try:
-                    chunk = sock.recv(16384)
-                except TimeoutError:
-                    continue          # idle socket, not a failure
-                except OSError:
-                    return
-                if not chunk:
-                    return
-                data += chunk
+            if not _fill(2):
+                return
             opcode, length, offset = data[0] & 0x0F, data[1] & 0x7F, 2
-            if length == 126:
-                while len(data) < 4:
-                    data += sock.recv(4096)
-                length, offset = int.from_bytes(data[2:4], "big"), 4
-            elif length == 127:
-                while len(data) < 10:
-                    data += sock.recv(4096)
-                length, offset = int.from_bytes(data[2:10], "big"), 10
-            while len(data) < offset + length:
-                sock.settimeout(_wait())
-                try:
-                    chunk = sock.recv(16384)
-                except TimeoutError:
-                    continue          # mid-frame pause; keep the partial buffer
-                except OSError:
+            extra = {126: 2, 127: 8}.get(length, 0)
+            if extra:
+                offset += extra
+                if not _fill(offset):
                     return
-                if not chunk:
-                    return
-                data += chunk
+                length = int.from_bytes(data[2:offset], "big")
+            if not _fill(offset + length):
+                return
             payload, data = data[offset:offset + length], data[offset + length:]
             if opcode == 0x8:      # close
                 return

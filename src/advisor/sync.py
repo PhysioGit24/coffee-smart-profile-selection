@@ -10,7 +10,7 @@ from typing import Any
 import httpx
 
 from advisor.coffee_input import safe_filename
-from advisor.validation import bounds_check, validate_profile
+from advisor.validation import bounds_check, bounds_check_raw, validate_profile
 
 log = logging.getLogger(__name__)
 
@@ -222,6 +222,8 @@ def _write_profile(
     try:
         validate_profile(profile)
         bounds_check(profile)
+        if raw is not None:
+            bounds_check_raw(raw)
     except Exception as exc:
         # First line only: jsonschema follows it with the whole schema.
         log.warning("Skipping %s profile '%s': %s", source_label, name, str(exc).split("\n")[0])

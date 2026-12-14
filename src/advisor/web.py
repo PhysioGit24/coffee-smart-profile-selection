@@ -874,11 +874,14 @@ function overrideParams() {
 function checkOverrides() {
   const p = overrideParams();
   const problems = [];
-  if (p.temperature === null || p.temperature < SAFE_TEMP[0] || p.temperature > SAFE_TEMP[1])
+  // A box that opened empty has no recommendation behind it; left empty, the
+  // profile keeps its own number.
+  const missing = key => p[key] === null && recommendedParams[key] != null;
+  if (missing("temperature") || p.temperature !== null && (p.temperature < SAFE_TEMP[0] || p.temperature > SAFE_TEMP[1]))
     problems.push(`temperature must be ${SAFE_TEMP[0]}–${SAFE_TEMP[1]}°C`);
-  if (p.doseGrams === null || p.doseGrams < SAFE_DOSE[0] || p.doseGrams > SAFE_DOSE[1])
+  if (missing("doseGrams") || p.doseGrams !== null && (p.doseGrams < SAFE_DOSE[0] || p.doseGrams > SAFE_DOSE[1]))
     problems.push(`dose must be ${SAFE_DOSE[0]}–${SAFE_DOSE[1]}g`);
-  if (p.yieldGrams === null || p.yieldGrams <= SAFE_YIELD[0] || p.yieldGrams > SAFE_YIELD[1])
+  if (missing("yieldGrams") || p.yieldGrams !== null && (p.yieldGrams <= SAFE_YIELD[0] || p.yieldGrams > SAFE_YIELD[1]))
     problems.push(`yield must be under ${SAFE_YIELD[1]}g`);
 
   for (const [id, key] of [["ovrTemp","temperature"],["ovrDose","doseGrams"],["ovrYield","yieldGrams"]]) {
@@ -990,12 +993,12 @@ $("scanFile").onchange = async () => {
 };
 
 // ── the shot screen ─────────────────────────────────────────────────────
-const FLAGS = {truncated:"cut off at the safety cap", switchLeftOn:"brew switch left on",
+const FLAGS = {truncated:"cut short", switchLeftOn:"brew switch left on",
                overPressure:"spent time over 12 bar"};
 // How a shot ended. Information, not a fault — a flow-idle end is the ordinary
 // stop-on-weight case, where the pump finished before the switch was flipped.
 const ENDED = {flowIdle:"ended when the flow stopped, switch still on",
-               maxDuration:"stopped at the safety cap", switchOff:""};
+               maxDuration:"stopped at the safety cap", connectionLost:"the machine went offline mid-shot", switchOff:""};
 const stars = n => "★★★★★".slice(0, n || 0) + "☆☆☆☆☆".slice(0, 5 - (n || 0));
 
 // Shot timestamps are stored in local time with an offset ("...T09:02:23+03:00").
@@ -1082,6 +1085,7 @@ async function refresh() {
 
   // active coffee
   const ac = d.activeCoffee;
+  activeCoffeeId = (ac && ac.coffeeId) || null;
   $("beanName").textContent = ac && ac.coffeeId ? (ac.coffeeName || ac.coffeeId) : "No coffee selected";
   $("beanProfile").textContent = ac && ac.profileName ? `· ${ac.profileName}` : "";
   $("beanName").style.color = ac && ac.coffeeId ? "" : "var(--warn)";
@@ -1109,6 +1113,7 @@ async function refresh() {
 // The 2s poll must not yank the rating controls out from under you: re-render
 // only when the data actually changed, and never while a field inside has focus.
 let shotSig = null;
+let activeCoffeeId = null;   // what the server says is being brewed
 let lastShots = [];
 function renderShots(shots) {
   lastShots = shots;
@@ -1305,13 +1310,17 @@ function applyFix(s) {
   const sug = s.diagnosis && s.diagnosis.suggested;
   if (!sug || !s.profileName) return;
   pushedFromShot = s.timestamp;
-  lastCoffeeName = s.coffeeName || ""; lastCoffeeRoaster = "";
+  // The bean's full name, so the fix replaces its profile instead of adding one
+  // that has lost the roaster.
+  const c = savedCoffees.find(x => x.id === s.coffeeId);
+  lastCoffeeName = c ? c.name : (s.coffeeName || ""); lastCoffeeRoaster = c ? (c.roaster || "") : "";
+  lastSavedId = c ? c.id : null;
   openPush(s.profileName, s.profileSource || "community",
            {temperature: sug.temperature, yieldGrams: sug.yieldGrams});
 }
 
 async function assignShot(ts) {
-  const id = $("activeSel").value || lastSavedId;
+  const id = activeCoffeeId;
   if (!id) { sheet("beanSheet", true); return; }
   await fetch("/api/shots/assign", {method:"POST", headers:{"Content-Type":"application/json"},
     body: JSON.stringify({timestamp: ts, coffeeId: id})});
@@ -1622,6 +1631,11 @@ class _Handler(BaseHTTPRequestHandler):
         store.save_coffee(self.data_dir, coffee)
         saved_id = store.record_slug(coffee["name"], coffee.get("roaster", "")) if coffee.get("name") else None
 
+        # The form has no boxes for these, so what was pinned to the bean earlier
+        # has to come from the saved record.
+        record = store.load_by_shot_id(self.data_dir, saved_id) or {}
+        coffee.update({k: record[k] for k in store.PINNED_FIELDS if k in record})
+
         profiles = engine.load_profiles(self.data_dir)
         rec = engine.recommend(coffee, profiles, self.data_dir)
         # Put the generated profile on disk under its own source, so pushing it
@@ -1635,7 +1649,7 @@ class _Handler(BaseHTTPRequestHandler):
         body = self._read_json()
         # Say whether it worked. Swallowing the result is how a delete button
         # that never deleted anything looked like a working one for a week.
-        deleted = store.delete_coffee(self.data_dir, body.get("id", ""))
+        deleted = store.delete_coffee(self.data_dir, body.get("id", ""), by_name=False)
         self._send_json({"deleted": deleted, "coffees": store.list_coffees(self.data_dir)})
 
     def _handle_extract(self):
@@ -1654,7 +1668,7 @@ class _Handler(BaseHTTPRequestHandler):
             snap = self.watcher.snapshot()
         else:
             snap = {"online": False, "capturing": False, "host": self.machine_host, "lastError": None}
-        snap["recentShots"] = [shots.shot_summary(s) for s in shots.list_shots(self.data_dir)[:10]]
+        snap["recentShots"] = shots.recent_summaries(self.data_dir)
         # PowerGuard.snapshot() is redacted by construction — no local key here.
         snap["power"] = self.power.snapshot() if self.power else {"configured": False}
         # NOTE: deliberately no self.power.touch() — the page polls this every
@@ -1898,7 +1912,7 @@ class _Handler(BaseHTTPRequestHandler):
         self._touch_power()
         body = self._read_json()
         ok = shots.assign_shot(self.data_dir, body.get("timestamp", ""), body.get("coffeeId", ""))
-        self._send_json({"ok": ok, "recentShots": [shots.shot_summary(s) for s in shots.list_shots(self.data_dir)[:10]]})
+        self._send_json({"ok": ok, "recentShots": shots.recent_summaries(self.data_dir)})
 
     def _handle_apply(self):
         self._touch_power()
@@ -1907,79 +1921,38 @@ class _Handler(BaseHTTPRequestHandler):
         source = body.get("source", "")
         confirm = bool(body.get("confirm"))
 
-        profile = machine.load_profile_file(self.data_dir, source, name)
-        if profile is None:
+        params = {
+            "temperature": body.get("temperature"),
+            "doseGrams": body.get("doseGrams"),
+            "yieldGrams": body.get("yieldGrams"),
+        }
+        # Decided afresh on the confirming call too, rather than trusting what the
+        # browser sends back: the machine may have changed since the preview.
+        prepared = machine.prepare_push(
+            self.machine_host, self.data_dir, source, name,
+            machine.profile_name_for(body.get("coffeeName", ""), body.get("coffeeRoaster", "")),
+            params)
+        if prepared is None:
             self._send_json(
                 {"error": f"Profile '{name}' ({source}) not found in the synced library."},
                 status=404,
             )
             return
 
-        raw = machine.load_raw_profile(self.data_dir, source, name)
-        new_name = machine.profile_name_for(body.get("coffeeName", ""), body.get("coffeeRoaster", "")) or name
-        params = {
-            "temperature": body.get("temperature"),
-            "doseGrams": body.get("doseGrams"),
-            "yieldGrams": body.get("yieldGrams"),
-        }
-        ok, bounds_msg = machine.check(profile)
-
         if not confirm:
-            if raw is None:
-                will = (
-                    f"Can't push yet — the firmware version of '{name}' isn't stored locally. "
-                    "Run `recommend sync` (re-sync) first."
-                )
-            else:
-                body, summary = machine.build_push_body(raw, new_name, params)
-                plan = self._push_plan(new_name, body)
-                new_name = plan["name"]
-                diff = machine.describe_diff(plan["diff"])
-                if plan["action"] == "replace":
-                    will = (f"Replaces '{plan['name']}' on {self.machine_host} — "
-                            + (diff or "no measurable change")
-                            + ". Same shot, new settings, so it overwrites rather than "
-                              "leaving you two profiles with the same name.")
-                elif plan["action"] == "newVersion":
-                    will = (f"Creates '{plan['name']}' on {self.machine_host} — a different "
-                            f"shot from '{plan['family'][-1]['name']}'"
-                            + (f" ({diff})" if diff else "")
-                            + ". Both stay on the machine.")
-                else:
-                    will = (
-                        f"Import to {self.machine_host} as '{plan['name']}'"
-                        + (f" — {summary}" if summary != "no parameter changes" else "")
-                        + " and select it."
-                    )
-                # Always state the numbers actually being baked in. The
-                # replace/newVersion wording describes the *shot*, and on its own
-                # it would leave a temperature you just typed into the modal
-                # unconfirmed anywhere on screen.
-                if summary != "no parameter changes":
-                    will += f" Sending {summary}."
             self._send_json(
                 {
-                    "profile": profile,
-                    "bounds": bounds_msg,
-                    "boundsOk": ok,
-                    "newName": new_name,
-                    "canPush": raw is not None,
-                    "willDo": will,
+                    "profile": prepared["profile"],
+                    "bounds": prepared["bounds"],
+                    "boundsOk": prepared["boundsOk"],
+                    "newName": prepared["newName"],
+                    "canPush": prepared["raw"] is not None,
+                    "willDo": machine.describe_push(prepared),
                 }
             )
             return
 
-        if not ok:
-            self._send_json({"message": bounds_msg}, status=200)
-            return
-
-        # Decide again at push time rather than trusting the name the browser
-        # sends back: the machine may have changed since the preview, and this is
-        # the call that actually writes to it.
-        body, _ = machine.build_push_body(raw, new_name, params)
-        plan = self._push_plan(new_name, body)
-        result = machine.push_profile(self.machine_host, source, profile, raw, plan["name"],
-                                      params, replace_ids=plan["replaceIds"])
+        result = machine.push_prepared(prepared)
 
         # Only after the push actually succeeded: remembering numbers that never
         # reached the machine would leave the bean pinned to a shot you didn't pull.
@@ -1988,8 +1961,6 @@ class _Handler(BaseHTTPRequestHandler):
             saved = self._remember_for_bean(remember, params)
             if saved:
                 result["remembered"] = saved
-        result["action"] = plan["action"]
-        result["name"] = plan["name"]
         self._send_json(result)
 
     def _remember_for_bean(self, coffee_id: str, params: dict) -> dict | None:
@@ -2018,19 +1989,6 @@ class _Handler(BaseHTTPRequestHandler):
             return None
         store.save_coffee(self.data_dir, record)
         return pinned
-
-    def _push_plan(self, base_name: str, body: dict) -> dict:
-        """Replace-or-new-version for this push, degrading to a plain create.
-
-        An unreachable machine must not block a push preview, so a failure here
-        falls back to the old behaviour — import under the base name.
-        """
-        try:
-            return machine.plan_push(self.machine_host, base_name, body, self.data_dir)
-        except Exception:
-            log.exception("couldn't plan the push")
-            return {"action": "create", "name": base_name, "replaceIds": [],
-                    "version": 1, "diff": {"params": [], "structural": []}, "family": []}
 
     def _handle_machine_profiles(self):
         """Machine profiles grouped by bean, with what separates each version.
@@ -2091,7 +2049,8 @@ def serve(host: str, port: int, data_dir: pathlib.Path, machine_host: str) -> No
     logging.getLogger("httpx").setLevel(logging.WARNING)
 
     # Background shot-capture watcher — records brews from the live machine.
-    watcher = capture.Watcher(data_dir, machine_host)
+    guard = power.build_guard(data_dir)
+    watcher = capture.Watcher(data_dir, machine_host, on_shot=guard.touch)
     watcher.start()
     _Handler.watcher = watcher
 
@@ -2102,7 +2061,6 @@ def serve(host: str, port: int, data_dir: pathlib.Path, machine_host: str) -> No
     # Mains power control via the smart plug, if one has been set up. The guard
     # cuts power after an idle period; it never switches anything at shutdown,
     # so restarting the service mid-session leaves the machine alone.
-    guard = power.build_guard(data_dir)
     guard.start()
     _Handler.power = guard
     if guard.snapshot()["configured"]:

@@ -15,7 +15,7 @@
     "targetWeightGrams": { "type": "number" },
     "source": {
       "type": "string",
-      "enum": ["stock", "community", "generated"]
+      "enum": ["stock", "community", "generated", "pushed"]
     },
     "sourceUrl": { "type": "string" },
     "phases": {
