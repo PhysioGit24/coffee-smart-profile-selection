@@ -13,8 +13,8 @@ import re
 from datetime import datetime
 from typing import Any
 
-from advisor import clock
-from advisor.coffee_input import slugify
+from advisor import clock, jsonfile
+from advisor.coffee_input import is_plain_id, slugify
 
 # Shots pulled with no active coffee are filed here (mirrors shots.UNASSIGNED,
 # duplicated to keep store.py free of a circular import).
@@ -24,6 +24,10 @@ UNASSIGNED_ID = "_unassigned"
 # "file" is the filename list_coffees attaches for addressing; it is derived,
 # so writing it back into the record would let it go stale.
 _TRANSIENT = {"roastDate", "id", "file"}
+
+# What you, or the roaster, fixed for this bean. The engine reads all of them.
+PINNED_FIELDS = ("preferredTemperatureC", "preferredRatio", "preferredDoseGrams",
+                 "roasterSuggestedRatio", "roasterSuggestedDoseGrams")
 
 
 def _dir(data_dir: pathlib.Path) -> pathlib.Path:
@@ -70,7 +74,7 @@ def save_coffee(data_dir: pathlib.Path, coffee: dict[str, Any]) -> pathlib.Path 
             pass
     record["savedAt"] = clock.now_iso()
 
-    path.write_text(json.dumps(record, ensure_ascii=False, indent=2))
+    jsonfile.write(path, record)
     return path
 
 
@@ -142,20 +146,23 @@ def load_by_shot_id(data_dir: pathlib.Path, coffee_id: str | None) -> dict[str, 
     A shot's `coffeeId` is the recommendation-time id, which carries a date tag
     ("ky-kebero-tsuk-2026-09-01") while the stored record's id is the bare slug.
     Match both, so a diagnosis can see whether the bag is a blend or two months
-    old without the caller having to know which form it got.
+    old without the caller having to know which form it got. Only a date may
+    follow the slug: "guji-natural" is its own bean, not a bag of "guji".
     """
     cid = (coffee_id or "").strip()
     if not cid or cid == UNASSIGNED_ID:
         return None
-    for rec in list_coffees(data_dir):
-        rid = rec.get("id") or rec.get("file") or ""
-        if rid and (cid == rid or cid.startswith(f"{rid}-")):
-            return rec
-    return None
+    bare = re.sub(r"-\d{4}-\d{2}-\d{2}$", "", cid)
+    by_id = {rec.get("id") or rec.get("file"): rec for rec in list_coffees(data_dir)}
+    return by_id.get(cid) or by_id.get(bare)
 
 
-def delete_coffee(data_dir: pathlib.Path, id_or_name: str) -> bool:
+def delete_coffee(data_dir: pathlib.Path, id_or_name: str, by_name: bool = True) -> bool:
     """Delete a saved bean by its filename, its record id, or its name.
+
+    Only an exact match, and only when one bean matches. A near miss means the
+    bean is already gone, and taking the next closest would delete another one.
+    `by_name=False` is for a caller that holds the filename.
 
     Deliberately does NOT assume filename == id. They can disagree — the shipped
     Yunnan example lived in `example-yunnan-geisha.json` carrying
@@ -171,34 +178,20 @@ def delete_coffee(data_dir: pathlib.Path, id_or_name: str) -> bool:
     if not d.exists():
         return False
 
-    # Fast path: the key names a file directly.
-    for candidate in (key, record_slug(key)):
-        path = d / f"{candidate}.json"
-        if path.exists():
-            path.unlink()
-            return True
+    if is_plain_id(key) and (path := d / f"{key}.json").exists():
+        path.unlink()
+        return True
+    if not by_name:
+        return False
 
-    # Otherwise find the file whose *contents* match, and remove that file.
     nkey = _norm(key)
-    for path in sorted(d.glob("*.json")):
-        try:
-            rec = json.loads(path.read_text())
-        except Exception:
-            continue
-        if not isinstance(rec, dict):
-            continue
-        if key == rec.get("id") or nkey in {_norm(rec.get("id", "")), _norm(rec.get("name", ""))}:
-            path.unlink()
-            return True
-
-    # Last resort: the fuzzy lookup, then delete whatever file it came from.
-    rec = find_coffee(data_dir, key)
-    if rec and rec.get("file"):
-        path = d / f"{rec['file']}.json"
-        if path.exists():
-            path.unlink()
-            return True
-    return False
+    matches = [rec["file"] for rec in list_coffees(data_dir)
+               if nkey in (_norm(rec.get("id", "")), _norm(rec.get("name", "")),
+                           _norm(f"{rec.get('name', '')} by {rec.get('roaster', '')}"))]
+    if len(matches) != 1:
+        return False
+    (d / f"{matches[0]}.json").unlink()
+    return True
 
 
 def record_to_coffee(record: dict[str, Any], roast_date: str | None = None) -> dict[str, Any]:

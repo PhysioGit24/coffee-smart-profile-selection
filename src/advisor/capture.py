@@ -103,12 +103,20 @@ WEIGHT_PLATEAU_EPSILON = 0.3  # grams; below this counts as "not rising"
 END_SWITCH_OFF = "switchOff"
 END_FLOW_IDLE = "flowIdle"
 END_MAX_DURATION = "maxDuration"
+END_LOST = "connectionLost"
+
+# No reading for this long mid-shot and the shot is over as far as anyone can
+# tell: the machine was switched off or left the network. Waiting for it to come
+# back glued hours of nothing onto a 20-second shot. Long enough to ride out a
+# few failed polls, which are 2-3.5 s apart.
+LOST_AFTER_S = 10.0
 # Read-only safety watch. 12 bar is the ceiling in CLAUDE.md; a real shot peaks
 # under it, and a blocked/deadheaded pump sits above it.
 OVER_PRESSURE_BAR = 12.0
 OVER_PRESSURE_GRACE = 5.0     # sustained, not a transient spike
 # Cap the trace so a wedged shot can't grow memory without bound.
 MAX_TRACE_SAMPLES = 2400      # ~4 min at 10 Hz, then decimate
+SAVE_RETRY_S = 30.0           # between attempts to write a shot that wouldn't save
 
 # Sampling. Diagnosis differentiates the weight curve to recover flow (the
 # firmware sends none), and differentiating amplifies noise, so sample rate is
@@ -333,8 +341,14 @@ class _WsFeed:
                 log.info("Websocket feed live (%s) — fields: %s", action, sorted(fields))
             with self._lock:
                 # Merge rather than replace: d_sensor_snap and d_shot_snap each
-                # carry part of the picture, and proto3 omits a field that is
-                # zero, so a missing key means "0 right now", not "gone".
+                # carry part of the picture. But both carry pump flow, and proto3
+                # omits a field that is zero, so once flow has been seen, a
+                # snapshot without it says the pump stopped. Keeping the last
+                # value drew 3 ml/s through blooms and dead tails.
+                # Weight is left alone: with no scale one of the two feeds never
+                # has it, and zeroing it there would look like the cup lifting off.
+                if action in (wsproto.SENSOR_SNAPSHOT, wsproto.SHOT_SNAPSHOT) and "flow" in self._fields:
+                    fields.setdefault("flow", 0.0)
                 self._fields.update(fields)
                 self._at = time.monotonic()
 
@@ -372,7 +386,7 @@ class _ShotBuilder:
         self._pour_floor: float | None = None
         self._last_weight: tuple[float, float] | None = None
         self.over_pressure_seconds = 0.0
-        self._last_add: float | None = None
+        self.last_at: float | None = None      # when the latest sample arrived
         # The setpoint the shot ran at, so a diagnosis can say "93 -> 94" rather
         # than just "raise the temperature".
         self.target_temperature: float | None = None
@@ -410,9 +424,9 @@ class _ShotBuilder:
 
         # Accumulate time spent over the safe pressure ceiling.
         pressure = s.get("pressure")
-        if pressure is not None and pressure > OVER_PRESSURE_BAR and self._last_add is not None:
-            self.over_pressure_seconds += now - self._last_add
-        self._last_add = now
+        if pressure is not None and pressure > OVER_PRESSURE_BAR and self.last_at is not None:
+            self.over_pressure_seconds += now - self.last_at
+        self.last_at = now
 
         target = s.get("targetTemperature")
         if target:
@@ -755,6 +769,14 @@ class ShotDetector:
 
         return None
 
+    def lost(self, now: float) -> str | None:
+        """Call when a poll failed. Ends the shot at its last reading once the
+        machine has been gone for LOST_AFTER_S."""
+        b = self.builder
+        if b is None or b.last_at is None or now - b.last_at < LOST_AFTER_S:
+            return None
+        return self._end(END_LOST, now, trim=False)
+
     def _end(self, reason: str, now: float, trim: bool) -> str:
         builder = self.builder
         assert builder is not None
@@ -779,8 +801,14 @@ class Watcher:
                  active_interval: float = ACTIVE_INTERVAL,
                  idle_timeout_s: float | None = None,
                  max_shot_s: float | None = None,
-                 activity_arm_g: float | None = None) -> None:
+                 activity_arm_g: float | None = None, on_shot=None) -> None:
         self.data_dir = data_dir
+        self._on_shot = on_shot or (lambda: None)   # called as a shot starts and ends
+        self._meta: dict[str, Any] | None = None
+        # Finished shots that couldn't be written, with the coffee each is for.
+        self._unsaved: list[tuple[str | None, dict[str, Any]]] = []
+        self._save_error: str | None = None
+        self._save_retry_at = 0.0
         self.host = host
         self.idle_interval = idle_interval
         self.active_interval = max(MIN_ACTIVE_INTERVAL, active_interval)
@@ -1013,23 +1041,45 @@ class Watcher:
         }
         if anomalies:
             shot["anomalies"] = anomalies
-        cid = shots.save_shot(self.data_dir, meta.get("coffeeId"), shot)
-        with self._lock:
-            self._last_shot = shots.shot_summary({**shot, "coffeeId": cid})
+        self._unsaved.append((meta.get("coffeeId"), shot))
+        self._save_pending()
         log_at = log.warning if anomalies else log.info
         log_at(
-            "Saved shot -> %s (%.1fs, peak %.1f bar, final %s g, %s Hz) — ended on %s%s%s",
-            cid, summ["durationSeconds"], summ.get("peakPressureBar") or 0.0,
+            "Shot for %s (%.1fs, peak %.1f bar, final %s g, %s Hz) — ended on %s%s%s",
+            meta.get("coffeeId") or shots.UNASSIGNED, summ["durationSeconds"], summ.get("peakPressureBar") or 0.0,
             summ.get("finalWeightGrams"), summ.get("sampleRateHz"), reason,
             f", trimmed {trimmed} trailing sample(s)" if trimmed else "",
             f" — FLAGGED: {', '.join(anomalies)}" if anomalies else "",
         )
 
-    def _run(self) -> None:
-        meta: dict[str, Any] | None = None
+    def _save_pending(self) -> None:
+        """Write finished shots to disk, keeping any that fail for another go.
 
+        A full disk must not cost the shot, nor the thread that records the next.
+        """
+        waiting, self._unsaved = self._unsaved, []
+        for coffee_id, shot in waiting:
+            try:
+                cid = shots.save_shot(self.data_dir, coffee_id, shot)
+            except Exception as exc:
+                reason = f"{type(exc).__name__}: {exc}"
+                if reason != self._save_error:
+                    log.error("Couldn't save a shot (%s) — keeping it and trying again.", reason)
+                self._save_error = reason
+                self._save_retry_at = time.monotonic() + SAVE_RETRY_S
+                self._unsaved.append((coffee_id, shot))    # one bad file mustn't hold up the rest
+                continue
+            with self._lock:
+                self._last_shot = shots.shot_summary({**shot, "coffeeId": cid})
+        if not self._unsaved:
+            self._save_error = None
+
+    def _run(self) -> None:
         while not self._stop.is_set():
             cycle_started = time.monotonic()
+            # Retried whether or not the machine is still on.
+            if self._unsaved and self.detector.builder is None and cycle_started >= self._save_retry_at:
+                self._save_pending()
             try:
                 raw = self._fetch()
             except Exception as exc:
@@ -1053,6 +1103,11 @@ class Watcher:
                         "Polling errors during a shot — backing off from %.2fs to %.2fs.",
                         self.active_interval, BACKOFF_INTERVAL,
                     )
+                event = self.detector.lost(time.monotonic())
+                if event is not None:
+                    self._shot_ended(event)
+                    # Nothing is known about the switch or the pressure any more.
+                    self._brewing_since = self._over_pressure_since = None
                 self._close_http()  # a broken pooled connection is worse than none
                 self._stop.wait(max(self.idle_interval, 2.0))
                 continue
@@ -1078,24 +1133,14 @@ class Watcher:
             if event == "started":
                 # The profile the machine says is loaded, captured at the rising
                 # edge — see _start_meta for why it beats the recommended one.
-                meta = self._start_meta(s)
+                self._meta = self._start_meta(s)
                 with self._lock:
                     self._capturing = True
                     self._shot_started_at = now
-                log.info("Shot started (coffee: %s)", (meta.get("coffeeName") or "unassigned"))
+                self._on_shot()
+                log.info("Shot started (coffee: %s)", (self._meta.get("coffeeName") or "unassigned"))
             elif event is not None:
-                self._log_end(event, self.detector)
-                self._finish(
-                    self.detector.finished or _ShotBuilder(), meta or {},
-                    truncated=event == END_MAX_DURATION,
-                    reason=event, trimmed=self.detector.trimmed,
-                )
-                meta = None
-                self._backed_off = False
-                with self._lock:
-                    self._capturing = False
-                    self._shot_started_at = None
-                    self._shot_peak_bar = None
+                self._shot_ended(event)
             elif self.detector.builder is not None:
                 with self._lock:
                     self._shot_peak_bar = _ShotBuilder._peak(self.detector.builder.pressure)
@@ -1116,6 +1161,21 @@ class Watcher:
             # the fetch is what turned a configured 0.25s into a measured 0.33s.
             self._stop.wait(max(0.0, interval - (time.monotonic() - cycle_started)))
 
+    def _shot_ended(self, event: str) -> None:
+        self._log_end(event, self.detector)
+        self._finish(
+            self.detector.finished or _ShotBuilder(), self._meta or {},
+            truncated=event in (END_MAX_DURATION, END_LOST),
+            reason=event, trimmed=self.detector.trimmed,
+        )
+        self._meta = None
+        self._backed_off = False
+        with self._lock:
+            self._capturing = False
+            self._shot_started_at = None
+            self._shot_peak_bar = None
+        self._on_shot()
+
     @staticmethod
     def _log_end(reason: str, det: "ShotDetector") -> None:
         """Say which of the three conditions ended the shot, and what it cost."""
@@ -1132,6 +1192,9 @@ class Watcher:
                 "brew switch on this machine is a toggle; check it is switched off.%s",
                 det.max_shot_s, trimmed,
             )
+
+        elif reason == END_LOST:
+            log.warning("Lost the machine mid-shot — saving what was captured.")
 
     def _track_watches(self, s: dict[str, Any], brewing: bool, now: float) -> None:
         """Read-only safety watches: sustained over-pressure and a stuck switch.
@@ -1173,6 +1236,13 @@ class Watcher:
                     f"Pressure has been above {OVER_PRESSURE_BAR:g} bar for "
                     f"{now - self._over_pressure_since:.0f}s (now {latest.get('pressure') or 0:.1f} bar)."
                 ),
+            })
+        if self._unsaved:
+            out.append({
+                "level": "bad",
+                "kind": "saveFailed",
+                "text": (f"{len(self._unsaved)} shot(s) couldn't be saved ({self._save_error}). "
+                         "Still trying; they are lost if the app restarts first."),
             })
         if self._brewing_since is not None and now - self._brewing_since >= MAX_SHOT_S:
             out.append({

@@ -477,6 +477,16 @@ def test_the_end_reason_survives_onto_the_saved_shot():
     assert summary["trimmedSamples"] == 12
 
 
+def test_losing_the_machine_mid_shot_ends_it_at_the_last_reading():
+    """It used to stay open until the machine came back, hours later."""
+    st = Stream()
+    _ramp(st, 20, start_g=0.0, rate_gs=1.5, flow=2.0)
+    assert st.det.lost(st.now + 5) is None, "a few failed polls are not the end"
+    assert st.det.lost(st.now + 11) == capture.END_LOST
+    assert 19 < st.det.finished.duration < 21
+    assert st.det.lost(st.now + 30) is None, "ends once"
+
+
 def _run():
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     failed = 0

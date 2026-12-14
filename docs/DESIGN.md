@@ -59,7 +59,8 @@ that wasn't already unrecoverable, and the user's launcher keeps the server up.
 
 ## 3. Module architecture
 
-Three layers, acyclic dependencies (verified against the source):
+Three layers. Dependencies run downwards, with one known loop: `diagnose` asks
+`calibrate` for its thresholds, and `calibrate` reads shots through `diagnose`.
 
 ```mermaid
 flowchart TD
@@ -196,16 +197,17 @@ sequenceDiagram
     participant Mc as machine.py
     participant G as Gaggiuino
     U->>W: Push (dry run by default)
-    W->>Mc: build_push_body(raw, name, params)
-    Mc-->>W: body + human diff summary
+    W->>Mc: prepare_push(source, name, bean, params)
+    Mc->>Mc: build the final body, bounds-check it, replace or new version?
+    Mc-->>W: final profile + bounds + describe_push()
     W-->>U: preview: new name, temp/yield/recipe diff, bounds
     U->>W: explicit confirm
-    W->>Mc: push_profile(...)
-    Mc->>Mc: bounds(normalized) + bounds(final temp/weight)
-    Mc->>G: GET /api/profiles/all
-    Mc->>G: DELETE /api/profile-select/{id}  (same-named → replace)
+    W->>Mc: push_prepared(prepared)
+    Mc->>Mc: bounds(normalized) + bounds(every number in the final body)
     Mc->>G: POST /api/profile  (name + params applied)
     Mc->>G: POST /api/profile-select/{newId}
+    Mc->>G: DELETE /api/profile-select/{id}  (what it replaces)
+    Mc->>Mc: keep a copy in profiles/pushed/
     Mc-->>U: "Imported and selected 'Coffee · Roaster' [temp 93→94.5 °C · yield 36→54 g]"
 ```
 
@@ -329,8 +331,12 @@ is deliberate: the live `/api/system/status` schema is undocumented (§10).
 - **Active coffee is passed via a file**, not shared memory: handlers write
   `data/state/active_coffee.json`, the watcher reads it at shot start. This keeps the
   CLI, the web server, and a standalone `recommend capture` consistent without IPC.
-- Concurrent writes to the same shot/coffee file are possible in principle (single
-  user, so not observed); writes are whole-file and last-writer-wins.
+- Every read-change-write of the shot log holds `jsonfile.lock`, across threads and
+  across a `recommend` command run beside the server. Files are replaced in one step,
+  so a crash leaves the old one whole. Coffee records are replaced the same way but
+  not locked: one person edits them, and the last save wins.
+- A shot that can't be saved stays in the watcher's memory, is retried every 30 s,
+  and shows as a warning on the page.
 
 ---
 
@@ -342,7 +348,9 @@ Plain JSON on disk; no database (§9.1).
 data/
   coffees/<bean-slug>.json          bean identity (no roast date — that's per bag)
   profiles/{stock,community}/       normalized, for the recommender
-  profiles/_raw/<source>/           original firmware JSON, for pushing
+  profiles/generated/               built for a bean by generate.py
+  profiles/pushed/                  what was last sent under each name (what a shot ran on)
+  profiles/_raw/<source>/           firmware JSON for each of the above, for pushing
   shots/<coffeeId>.json             {coffeeId, shots:[…]}  (+ _unassigned.json)
   state/active_coffee.json          which coffee the next shot belongs to
 ```
@@ -370,7 +378,7 @@ Defence in depth, because this drives a mains-voltage boiler:
 | Default posture | Recommending never contacts the machine. Push needs `--apply` / a two-step confirm. |
 | Visibility | The confirm shows the exact profile JSON *and* the before→after diff. |
 | Bounds (input) | Sync validates + bounds-checks; malformed profiles are skipped, not stored. |
-| Bounds (output) | `push_profile` re-checks the **final** overridden temperature (85–98 °C) and weight (0–150 g). |
+| Bounds (output) | `push_profile` checks the **final firmware body**, the JSON that is sent: temperatures (overall and per phase), where each ramp starts and ends, pressure limits, skipped phases, dose and weight. The normalized copy leaves some of those out, so checking it alone is not enough. |
 | Blast radius | Only profile import/select/delete. Never setpoints, PID, boiler, scales, display. |
 | Reads | Capture is `GET`-only. |
 | Network | Localhost by default; `./launch` opts into LAN exposure (documented trade-off). |
@@ -809,7 +817,9 @@ take a ratio someone typed.
 | Malformed community profile | Skipped at sync with a warning; never stored. |
 | Machine status schema differs | Metrics fall back to candidate keys; raw keys are logged and stored so nothing is lost. |
 | No active coffee set | Shot saved as `_unassigned`, assignable later. |
-| Corrupt JSON on disk | Readers catch and skip rather than crash. |
+| Corrupt JSON on disk | Readers catch and skip rather than crash. A damaged shot file is renamed `*.damaged-N` before a new one is started, never overwritten. |
+| Machine lost mid-shot | After 10 s without a reading the shot ends at its last one, flagged `truncated`. |
+| Shot can't be saved | Kept in memory, retried every 30 s, shown as a warning. |
 
 ---
 

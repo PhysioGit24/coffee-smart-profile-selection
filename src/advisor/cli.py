@@ -251,44 +251,32 @@ def _handle_apply(rec: dict, host: str, data_dir: pathlib.Path, coffee: dict | N
     source = profile_ref["source"]
     name = profile_ref["name"]
 
-    profile = machine.load_profile_file(data_dir, source, name)
-    if profile is None:
+    coffee = coffee or {}
+    prepared = machine.prepare_push(
+        host, data_dir, source, name,
+        machine.profile_name_for(coffee.get("name", ""), coffee.get("roaster", "")),
+        {
+            "temperature": rec.get("suggestedTemperatureC"),
+            "doseGrams": rec.get("suggestedDoseGrams"),
+            "yieldGrams": rec.get("suggestedYieldGrams"),
+        })
+    if prepared is None:
         print(f"Profile '{name}' ({source}) not found in the synced library. Run `recommend sync`.", file=sys.stderr)
         return
-
-    ok, bmsg = machine.check(profile)
-    if not ok:
-        print(bmsg, file=sys.stderr)
+    if not prepared["boundsOk"]:
+        print(prepared["bounds"], file=sys.stderr)
+        return
+    if prepared["raw"] is None:
+        print(machine.describe_push(prepared), file=sys.stderr)
         return
 
-    raw = machine.load_raw_profile(data_dir, source, name)
-    if raw is None:
-        print(
-            f"Can't push '{name}' yet — its firmware version isn't stored locally. "
-            "Run `recommend sync` (re-sync) first.",
-            file=sys.stderr,
-        )
-        return
-
-    coffee = coffee or {}
-    new_name = machine.profile_name_for(coffee.get("name", ""), coffee.get("roaster", "")) or name
-    params = {
-        "temperature": rec.get("suggestedTemperatureC"),
-        "doseGrams": rec.get("suggestedDoseGrams"),
-        "yieldGrams": rec.get("suggestedYieldGrams"),
-    }
-    _, summary = machine.build_push_body(raw, new_name, params)
-
-    print(f"About to import '{new_name}' to {host} (replaces any existing profile of that name) and select it.")
-    if summary != "no parameter changes":
-        print(f"Adjustments: {summary}")
-    print(f"Bounds: {bmsg}")
+    print(machine.describe_push(prepared))
+    print(f"Bounds: {prepared['bounds']}")
     if input("Confirm push? [y/N] ").strip().lower() != "y":
         print("Aborted.")
         return
 
-    result = machine.push_profile(host, source, profile, raw, new_name, params)
-    print(result["message"])
+    print(machine.push_prepared(prepared)["message"])
 
 
 def cmd_serve(args: argparse.Namespace) -> None:
@@ -304,7 +292,8 @@ def cmd_coffees(args: argparse.Namespace) -> None:
         if store.delete_coffee(data_dir, args.delete):
             print(f"Deleted '{args.delete}' from your coffee library.")
         else:
-            print(f"No saved coffee matched '{args.delete}'.", file=sys.stderr)
+            print(f"'{args.delete}' doesn't match exactly one saved coffee. "
+                  "Run `recommend coffees` and use its id.", file=sys.stderr)
             sys.exit(1)
         return
 

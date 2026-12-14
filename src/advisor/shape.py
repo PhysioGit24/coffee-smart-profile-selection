@@ -18,6 +18,7 @@ al. 2020 on reproducibility).
 
 from typing import Any
 
+from advisor import validation
 from advisor.coerce import num
 
 # Pressure at which extraction is properly under way. Everything before the
@@ -42,9 +43,9 @@ BREWER_YIELD_GRAMS = 100.0
 
 # Machine limits from CLAUDE.md. A profile outside these is never recommended,
 # not merely blocked at push time.
-SAFE_TEMP_C = (85.0, 98.0)
-SAFE_PRESSURE_BAR = 12.0
-SAFE_FLOW_ML_S = 10.0
+SAFE_TEMP_C = (validation.TEMP_MIN, validation.TEMP_MAX)
+SAFE_PRESSURE_BAR = validation.PRESSURE_MAX
+SAFE_FLOW_ML_S = validation.FLOW_MAX
 
 
 def _pressure_reached(phase: dict[str, Any]) -> float | None:

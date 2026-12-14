@@ -98,11 +98,13 @@ src/advisor/        the package (entry point: cli.py:main → `recommend`)
   power.py          Tuya smart-plug on/off (wall socket only)
   sync.py           stock + community profile sync and normalization
   web.py            local web UI server (single self-contained page, no build step)
+  jsonfile.py       atomic writes and the shot-log lock; use it for anything under data/
   store.py, shots.py, coffee_input.py, validation.py, vision.py, clock.py
 schema/             JSON Schemas: coffee, profile, recommendation
 data/               all runtime data, plain JSON; almost all of it git-ignored
   coffees/          user's saved bean library (personal; never commit)
-  profiles/         community/, stock/, _raw/ (original firmware JSON for faithful push)
+  profiles/         community/, stock/, generated/, pushed/ (what was last sent under
+                    each name), _raw/ (firmware JSON for each, for faithful push)
   shots/ state/     captured shots; active coffee, machine address, power.json
 docs/               SPEC, DESIGN, domain knowledge, sources; examples/ holds the
                     worked coffee (kept out of data/coffees/ so it doesn't show
@@ -140,7 +142,10 @@ path with real caution:
 
 - **Never auto-push a profile to the live machine without an explicit
   confirmation step.** Print the diff, ask, then push.
-- **Bounds-check before pushing.** Reject or flag any profile/temperature
+- **Bounds-check before pushing.** Check the final firmware JSON
+  (`validation.bounds_check_raw`), not only the normalized copy, which leaves
+  values out. Both interfaces push through `machine.prepare_push` and
+  `push_prepared`; don't add a second route. Reject or flag any profile/temperature
   outside a sane range (roughly 85–98°C, 0–12 bar, 0–10 ml/s) rather than
   trusting an upstream file blindly — a malformed or hand-edited community
   profile is a realistic failure mode, not a hypothetical one.

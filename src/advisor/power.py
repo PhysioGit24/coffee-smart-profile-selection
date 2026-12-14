@@ -26,6 +26,8 @@ import threading
 import time
 from typing import Any
 
+from advisor import jsonfile
+
 log = logging.getLogger(__name__)
 
 # Cut power after this long with no deliberate activity. The UI polls
@@ -63,8 +65,7 @@ def load_config(data_dir: pathlib.Path) -> dict[str, Any] | None:
 
 def save_config(data_dir: pathlib.Path, cfg: dict[str, Any]) -> pathlib.Path:
     path = config_path(data_dir)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(cfg, indent=2))
+    jsonfile.write(path, cfg)
     # The file holds a device credential; keep it owner-only.
     try:
         path.chmod(0o600)
@@ -119,7 +120,12 @@ class SmartPlug:
 
     def is_on(self) -> bool:
         dps = self._status().get("dps", {})
-        return bool(dps.get(self.switch_dp, dps.get("1", False)))
+        # Some replies carry only the power meter. That isn't "off": reading it so
+        # would make the next reply look like a switch-on and restart the timer.
+        state = dps.get(self.switch_dp, dps.get("1"))
+        if state is None:
+            raise PlugUnavailable("the plug answered without its on/off state")
+        return bool(state)
 
     def set(self, on: bool) -> bool:
         """Switch the plug and return the state it reports afterwards."""
@@ -211,10 +217,11 @@ class PowerGuard:
                 self._last_error = reason
             return None
         with self._lock:
-            if self._on is None and state:
-                # Adopt a plug that was already on rather than switching anything.
+            if state and not self._on:
+                # Already on at startup, or switched on from the phone app or at
+                # the wall. Either way somebody just wanted it on.
                 self._last_activity = time.monotonic()
-                log.info("Machine was already powered on; starting the idle timer.")
+                log.info("Machine is powered on; starting the idle timer.")
             self._on = state
             self._reachable = True
             self._last_error = None
@@ -259,8 +266,10 @@ class PowerGuard:
             )
             try:
                 self.plug.set(False)  # type: ignore[union-attr]
-                with self._lock:
-                    self._on = False
+                # Ask, don't assume: believing a switch-off that didn't happen
+                # would make the next check look like somebody switching it on,
+                # and leave a boiler hot for another full timeout.
+                self.refresh()
             except Exception as exc:
                 log.error("Auto-off failed: %s", exc)
 

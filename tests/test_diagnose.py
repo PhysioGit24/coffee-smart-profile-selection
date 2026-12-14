@@ -287,6 +287,20 @@ def test_astringent_is_no_longer_a_synonym_for_bitter():
     assert diagnose.taste_from_notes("flat") == {"flat"}
 
 
+def test_taste_words_are_whole_words_and_not_denied_ones():
+    read = diagnose.taste_from_notes
+    assert read("Nothing wrong, lovely") == {"good"}
+    assert read("started well") == set()
+    for denied in ("not bitter", "not so bitter", "wasn't too bitter", "wasn’t bitter",
+                   "no bitterness", "not sour or bitter", "not at all bitter"):
+        assert read(denied) == set(), denied
+    assert read("not sour but bitter") == {"bitter"}
+    assert read("burnt bitter") == {"bitter"}
+    assert read("not bitter at first, then bitter") == {"bitter"}
+    assert read("under-extracted") == read("underextracted") == {"sour"}
+    assert read("thinner, some sourness") == {"thin", "sour"}
+
+
 def _run():
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     failed = 0

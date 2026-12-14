@@ -9,8 +9,9 @@ from typing import Any
 
 import httpx
 
+from advisor import jsonfile
 from advisor.coffee_input import safe_filename
-from advisor.validation import bounds_check, validate_profile
+from advisor.validation import bounds_check, bounds_check_raw, validate_profile
 
 log = logging.getLogger(__name__)
 
@@ -222,16 +223,17 @@ def _write_profile(
     try:
         validate_profile(profile)
         bounds_check(profile)
+        if raw is not None:
+            bounds_check_raw(raw)
     except Exception as exc:
         # First line only: jsonschema follows it with the whole schema.
         log.warning("Skipping %s profile '%s': %s", source_label, name, str(exc).split("\n")[0])
         return False
     fname = safe_filename(name)
-    (dest_dir / fname).write_text(json.dumps(profile, indent=2))
+    jsonfile.write(dest_dir / fname, profile)
     if raw is not None:
         raw_dir = dest_dir.parent / "_raw" / source_label
-        raw_dir.mkdir(parents=True, exist_ok=True)
-        (raw_dir / fname).write_text(json.dumps(raw, ensure_ascii=False, indent=2))
+        jsonfile.write(raw_dir / fname, raw)
     return True
 
 

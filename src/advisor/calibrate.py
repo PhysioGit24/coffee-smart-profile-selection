@@ -38,6 +38,8 @@ import json
 import pathlib
 from typing import Any
 
+from advisor import jsonfile
+
 # Shipped defaults, and the clamp each one may move within. Kept here rather
 # than imported from diagnose so that this module can be read on its own and so
 # a change to a default is visibly a change to a calibrated quantity.
@@ -317,7 +319,6 @@ def set_enabled(data_dir: pathlib.Path, enabled: bool) -> None:
     to the shipped numbers and staying there.
     """
     path = _state_path(data_dir)
-    path.parent.mkdir(parents=True, exist_ok=True)
     existing = {}
     if path.exists():
         try:
@@ -325,7 +326,7 @@ def set_enabled(data_dir: pathlib.Path, enabled: bool) -> None:
         except Exception:
             pass
     existing["enabled"] = bool(enabled)
-    path.write_text(json.dumps(existing, ensure_ascii=False, indent=2))
+    jsonfile.write(path, existing)
 
 
 def defaults() -> dict[str, Any]:
@@ -364,10 +365,7 @@ def coefficients(data_dir: pathlib.Path | None, write: bool = False) -> dict[str
     if write:
         from advisor import clock
 
-        path = _state_path(data_dir)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({**result, "computedAt": clock.now_iso()},
-                                   ensure_ascii=False, indent=2))
+        jsonfile.write(_state_path(data_dir), {**result, "computedAt": clock.now_iso()})
     return result
 
 

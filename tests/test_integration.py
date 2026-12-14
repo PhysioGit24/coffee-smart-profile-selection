@@ -496,6 +496,130 @@ def test_a_new_install_fetches_its_own_profiles_once():
         sync.sync_community, sync.sync_stock = real
 
 
+def test_pushing_from_the_web_page_end_to_end():
+    """Edit a number, read the preview, confirm, and look at what arrived."""
+    import threading
+    from http.server import ThreadingHTTPServer
+
+    from advisor import sync, web
+
+    _mock, host = mock_gaggiuino.start_in_thread()
+    data_dir = pathlib.Path(tempfile.mkdtemp())
+    raw = json.loads(BLOOMING_RAW.read_text())
+    folder = data_dir / "profiles" / "community"
+    folder.mkdir(parents=True)
+    assert sync._write_profile(sync.normalize_profile(raw, "community"), folder, "community", raw=raw)
+
+    handler = type("H", (web._Handler,), {"data_dir": data_dir, "machine_host": host})
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+
+    def post(path, **body):
+        r = httpx.post(f"http://127.0.0.1:{httpd.server_address[1]}{path}", json=body)
+        return r.status_code, r.json()
+
+    def on_machine():
+        return [p for p in httpx.get(f"http://{host}/_sim/state").json()["profiles"]
+                if p["name"].startswith("Guji")]
+
+    bean = {"name": "Guji", "roaster": "Tsuk", "roastLevel": "light"}
+    push = {"name": raw["name"], "source": "community", "coffeeName": "Guji", "coffeeRoaster": "Tsuk",
+            "temperature": 90, "doseGrams": 18, "yieldGrams": 45}
+    try:
+        _, rec = post("/api/recommend", **bean)
+        saved = rec["savedCoffeeId"]
+
+        _, preview = post("/api/apply", **push)
+        assert preview["profile"]["temperature"] == 90, "the preview shows the number you typed"
+        assert preview["profile"]["targetWeightGrams"] == 45 and not on_machine()
+        _, refused = post("/api/apply", **{**push, "temperature": 120})
+        assert refused["boundsOk"] is False
+
+        _, done = post("/api/apply", **push, rememberFor=saved, confirm=True)
+        assert done["status"] == "pushed" and done["remembered"]["temperature"] == 90
+        (arrived,) = on_machine()
+        body = httpx.get(f"http://{host}/api/profile/{arrived['id']}").json()
+        assert body["waterTemperature"] == 90 and body["phases"] == raw["phases"]
+
+        # What was pushed is what a later shot is judged against, not the
+        # generated profile that carries the same name.
+        kept = machine.resolve_profile(data_dir, "machine", "Guji · Tsuk")
+        assert kept["source"] == "pushed"
+        assert machine.load_raw_profile(data_dir, "pushed", "Guji · Tsuk")["phases"] == raw["phases"]
+
+        # The pinned numbers come back, and the profile from a logged shot can
+        # itself be pushed again although the shot calls its source "machine".
+        shots.save_shot(data_dir, saved, {"timestamp": "2026-12-01T09:00:00+02:00",
+                                          "profileName": "Guji · Tsuk", "profileSource": "machine",
+                                          "durationSeconds": 30})
+        _, again = post("/api/recommend", **bean)
+        rec = again["recommendation"]
+        assert rec["suggestedTemperatureC"] == 90
+        from advisor.validation import validate_recommendation
+        validate_recommendation(rec)
+        ref = rec["recommendedProfile"]
+        status, done = post("/api/apply", **{**push, "name": ref["name"], "source": ref["source"],
+                                             "temperature": 91}, confirm=True)
+        assert status == 200 and done["status"] == "pushed", done
+        assert len(on_machine()) == 1, "same shot, so it replaced the old one"
+        # A correction sends one number and leaves the rest alone.
+        _, done = post("/api/apply", name=ref["name"], source="machine", coffeeName="Guji",
+                       coffeeRoaster="Tsuk", temperature=92, confirm=True)
+        assert done["status"] == "pushed"
+        (arrived,) = on_machine()
+        body = httpx.get(f"http://{host}/api/profile/{arrived['id']}").json()
+        assert body["waterTemperature"] == 92 and body["globalStopConditions"]["weight"] == 45
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_a_dropped_connection_mid_frame_does_not_spin():
+    import socket
+    import threading
+
+    srv = socket.create_server(("127.0.0.1", 0))
+
+    def serve():
+        import base64
+        import hashlib
+        conn, _ = srv.accept()
+        req = conn.recv(4096).decode()
+        key = req.split("Sec-WebSocket-Key: ")[1].split("\r\n")[0]
+        ok = base64.b64encode(hashlib.sha1((key + machine._WS_GUID).encode()).digest()).decode()
+        # One whole 200-byte frame, then a header cut off in its length field.
+        conn.sendall(f"HTTP/1.1 101 x\r\nSec-WebSocket-Accept: {ok}\r\n\r\n".encode()
+                     + b"\x82\x7e\x00\xc8" + b"a" * 200 + b"\x82\x7e")
+        conn.close()
+
+    threading.Thread(target=serve, daemon=True).start()
+    out = []
+    t = threading.Thread(target=lambda: out.extend(
+        machine.ws_listen(f"127.0.0.1:{srv.getsockname()[1]}", seconds=30)), daemon=True)
+    t.start()
+    t.join(5)
+    assert not t.is_alive(), "still reading a closed connection"
+    assert [len(p) for _, _, p in out] == [200]
+
+
+def test_a_push_deletes_only_what_the_preview_named():
+    """Previewed while the machine was off, confirmed once it was on."""
+    from advisor import sync
+
+    httpd, host = mock_gaggiuino.start_in_thread()
+    httpd.state.add_profile({"name": "Bean", "waterTemperature": 93, "phases": []})
+    data_dir = pathlib.Path(tempfile.mkdtemp())
+    raw = json.loads(BLOOMING_RAW.read_text())
+    folder = data_dir / "profiles" / "community"
+    folder.mkdir(parents=True)
+    sync._write_profile(sync.normalize_profile(raw, "community"), folder, "community", raw=raw)
+    prepared = machine.prepare_push("127.0.0.1:9", data_dir, "community", raw["name"], "Bean",
+                                    {"yieldGrams": 45})
+    assert "Replaces" not in machine.describe_push(prepared)
+    assert machine.push_prepared({**prepared, "host": host})["status"] == "pushed"
+    assert sum(p["name"] == "Bean" for p in httpd.state.profiles) == 2, "nobody agreed to a delete"
+
+
 def _run():
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     failed = 0

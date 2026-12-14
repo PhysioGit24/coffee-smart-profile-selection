@@ -612,6 +612,241 @@ def test_the_page_offers_the_generated_profile_as_a_second_tab():
     assert '<button class="tab on" id="tabLib">' in page
 
 
+
+# ── nothing leaves unchecked, nothing on disk gets lost ─────────────────────────
+
+
+def _safe_body():
+    return {"name": "X", "waterTemperature": 93, "globalStopConditions": {"weight": 36},
+            "recipe": {"coffeeIn": 18},
+            "phases": [{"type": "FLOW", "target": {"start": 0, "end": 4}, "restriction": 0},
+                       {"type": "PRESSURE", "target": {"start": 2, "end": 9}, "restriction": 3,
+                        "waterTemperature": 0}]}
+
+
+def test_every_number_in_the_final_body_is_bounds_checked():
+    """The check used to read a simplified copy while the original was sent."""
+    ok = {"name": "X", "temperature": 93, "phases": []}
+    assert machine.check(ok, _safe_body())[0]
+
+    def refuse(change):
+        body = _safe_body()
+        change(body)
+        assert machine.check(ok, body)[0] is False, body
+        assert machine.push_profile("x", "community", ok, body, "X")["status"] == "blocked"
+
+    refuse(lambda b: b["phases"][1]["target"].update(start=16))
+    refuse(lambda b: b["phases"][0].update(restriction=16))
+    refuse(lambda b: b["phases"][1].update(waterTemperature=120))
+    refuse(lambda b: b["phases"][1].update(skip=True, target={"start": 0, "end": 16}))
+    refuse(lambda b: b["phases"][0].update(target=11))
+    refuse(lambda b: b["phases"][0].update(type="STEAM"))
+    refuse(lambda b: b["recipe"].update(coffeeIn=-5))
+    refuse(lambda b: b.update(waterTemperature=float("nan")))
+    refuse(lambda b: b.update(waterTemperature="hot"))
+    refuse(lambda b: b["globalStopConditions"].update(weight=0))
+
+
+def test_a_library_profile_outside_the_limits_is_not_kept():
+    from advisor import sync
+
+    with tempfile.TemporaryDirectory() as tmp:
+        raw = _safe_body()
+        raw["phases"][1]["target"] = {"start": 16, "end": 9, "curve": "LINEAR", "time": 0}
+        raw["phases"][0]["target"].update(curve="INSTANT", time=0)
+        profile = sync.normalize_profile(raw, "community")
+        dest = pathlib.Path(tmp) / "community"
+        dest.mkdir()
+        assert sync._write_profile(profile, dest, "community", raw=raw) is False
+        raw["phases"][1]["target"]["start"] = 2
+        assert sync._write_profile(profile, dest, "community", raw=raw) is True
+
+
+def test_a_damaged_shot_file_is_set_aside_not_overwritten():
+    with tempfile.TemporaryDirectory() as tmp:
+        data = pathlib.Path(tmp)
+        shots.save_shot(data, "bean", {"timestamp": "1"})
+        path = data / "shots" / "bean.json"
+        half = path.read_text()[:-10]
+        path.write_text(half)
+        shots.save_shot(data, "bean", {"timestamp": "2"})
+        assert [s["timestamp"] for s in shots.list_shots(data, "bean")] == ["2"]
+        assert (data / "shots" / "bean.json.damaged-1").read_text() == half
+
+
+def test_saving_and_rating_at_once_loses_nothing():
+    import threading
+
+    with tempfile.TemporaryDirectory() as tmp:
+        data = pathlib.Path(tmp)
+        shots.save_shot(data, "bean", {"timestamp": "first"})
+
+        def save(k):
+            for i in range(10):
+                shots.save_shot(data, "bean", {"timestamp": f"{k}-{i}"})
+
+        def rate():
+            for i in range(20):
+                shots.annotate_shot(data, "first", rating=i % 5)
+
+        threads = [threading.Thread(target=save, args=(k,)) for k in range(4)]
+        threads.append(threading.Thread(target=rate))
+        [t.start() for t in threads]
+        [t.join() for t in threads]
+        assert len(shots.list_shots(data, "bean")) == 41
+
+
+def test_a_failed_write_leaves_the_old_file_whole():
+    from advisor import jsonfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        path = pathlib.Path(tmp) / "a.json"
+        jsonfile.write(path, {"keep": "me"})
+        try:
+            jsonfile.write(path, {"bad": object()})
+        except TypeError:
+            pass
+        assert json.loads(path.read_text()) == {"keep": "me"}
+        assert [f.name for f in path.parent.iterdir()] == ["a.json"]
+
+
+def test_recent_shots_notice_a_new_shot_and_a_new_rating():
+    with tempfile.TemporaryDirectory() as tmp:
+        data = pathlib.Path(tmp)
+        assert shots.recent_summaries(data) == []
+        shots.save_shot(data, "bean", {"timestamp": "1"})
+        assert len(shots.recent_summaries(data)) == 1
+        shots.annotate_shot(data, "1", rating=4)
+        assert shots.recent_summaries(data)[0]["rating"] == 4
+
+
+def test_ids_cannot_reach_outside_their_folder():
+    with tempfile.TemporaryDirectory() as tmp:
+        data = pathlib.Path(tmp) / "data"
+        store.save_coffee(data, {"name": "Guji"})
+        outside = data / "outside.json"
+        outside.write_text("{}")
+        assert store.delete_coffee(data, "../outside") is False and outside.exists()
+        for call in (lambda: shots.save_shot(data, "../x", {}),
+                     lambda: shots.set_active_coffee(data, "../x")):
+            try:
+                call()
+            except ValueError:
+                continue
+            raise AssertionError("a path was accepted as an id")
+
+
+def test_deleting_twice_does_not_take_another_bean():
+    with tempfile.TemporaryDirectory() as tmp:
+        data = pathlib.Path(tmp)
+        for bean in ({"name": "Kenya"}, {"name": "Kenya", "roaster": "B"}, {"name": "Kenya AA"}):
+            store.save_coffee(data, bean)
+        assert store.delete_coffee(data, "kenya", by_name=False) is True
+        assert store.delete_coffee(data, "kenya", by_name=False) is False
+        assert len(store.list_coffees(data)) == 2
+        assert store.delete_coffee(data, "Kenya by B") is True
+
+
+def test_similar_bean_names_are_not_mixed_up():
+    with tempfile.TemporaryDirectory() as tmp:
+        data = pathlib.Path(tmp)
+        store.save_coffee(data, {"name": "Guji"})
+        assert store.load_by_shot_id(data, "guji-natural") is None
+        store.save_coffee(data, {"name": "Guji Natural"})
+        for cid, name in (("guji-natural", "Guji Natural"), ("guji", "Guji"),
+                          ("guji-natural-2026-09-01", "Guji Natural"), ("guji-2026-09-01", "Guji")):
+            assert store.load_by_shot_id(data, cid)["name"] == name
+
+
+def test_switching_on_from_the_phone_restarts_the_timer():
+    plug = _FakePlug()
+    g = power.PowerGuard(plug, idle_timeout=60.0)
+    g.refresh()
+    g._last_activity -= 1000          # off and forgotten for a long time
+    plug.state = True                 # switched on in the SmartLife app
+    g._tick()
+    assert plug.state is True, "cut the power on somebody who had just switched it on"
+
+
+def test_a_switch_off_that_did_not_happen_is_tried_again():
+    plug = _FakePlug(on=True)
+    g = power.PowerGuard(plug, idle_timeout=60.0)
+    g.refresh()
+    plug.set = lambda on: plug.calls.append(on)      # answers, but the relay stays on
+    later = time.monotonic() + 61
+    g._tick(now=later)
+    g._tick(now=later + 30)
+    assert plug.calls == [False, False]
+
+
+def test_a_shot_that_will_not_save_is_kept_and_retried():
+    with tempfile.TemporaryDirectory() as tmp:
+        w = capture.Watcher(pathlib.Path(tmp), "x")
+        b = capture._ShotBuilder()
+        for i in range(60):
+            b.add({"pressure": 9.0, "weight": i * 0.6}, now=i * 0.5)
+        real, shots.save_shot = shots.save_shot, lambda *a: (_ for _ in ()).throw(OSError("disk full"))
+        try:
+            w._finish(b, {})                          # must not raise: it runs on the watcher's thread
+            assert [x["kind"] for x in w._warnings()] == ["saveFailed"]
+        finally:
+            shots.save_shot = real
+        w._save_pending()
+        assert len(shots.list_shots(pathlib.Path(tmp))) == 1 and w._warnings() == []
+
+
+def test_a_snapshot_without_pump_flow_means_the_pump_stopped():
+    """proto3 leaves out a field that is zero. No recorded shot ever showed a
+    flow of exactly 0, blooms included: the last value was being kept."""
+    from advisor import wsproto
+
+    frames = [(wsproto.SENSOR_SNAPSHOT, {"pressure": 9.0, "pumpFlow": 2.9, "weight": 20.0}),
+              (wsproto.SENSOR_SNAPSHOT, {"pressure": 2.0})]
+    real = machine.ws_frames
+    machine.ws_frames = lambda *a, **k: iter(frames)
+    try:
+        feed = capture._WsFeed("x")
+        feed._decode = lambda action, raw: (action, raw)
+        feed._run()
+        assert feed.fields() == {"pressure": 2.0, "flow": 0.0, "weight": 20.0}
+    finally:
+        machine.ws_frames = real
+
+
+def test_a_plug_reply_without_the_switch_is_not_a_switch_off():
+    class Meter:
+        def status(self):
+            return {"dps": {"18": 5}}
+
+    plug = power.SmartPlug("id", "ip", "key")
+    plug._dev = Meter()
+    g = power.PowerGuard(plug)
+    g._on, g._last_activity = True, time.monotonic() - 1000
+    assert g.refresh() is None and g._on is True
+    plug._dev.status = lambda: {"dps": {"1": True}}
+    g.refresh()
+    assert g.snapshot()["idleSeconds"] >= 1000, "one odd reply put off the auto-off"
+
+
+def test_one_unsavable_shot_does_not_hold_up_another_bean():
+    with tempfile.TemporaryDirectory() as tmp:
+        data = pathlib.Path(tmp)
+        w = capture.Watcher(data, "x")
+        w._unsaved = [("../bad", {"timestamp": "1"}), ("good", {"timestamp": "2"})]
+        w._save_pending()
+        assert len(shots.list_shots(data, "good")) == 1 and len(w._unsaved) == 1
+        assert w._warnings()[0]["kind"] == "saveFailed"
+
+
+def test_a_fix_for_one_bean_leaves_the_recommendation_alone():
+    from advisor import web
+
+    js = web._PAGE
+    fix = js[js.index("function applyFix("):js.index("async function assignShot(")]
+    for name in ("lastSavedId", "lastCoffeeName", "lastCoffeeRoaster"):
+        assert name not in fix, f"applyFix must hand openPush its own bean, not touch {name}"
+
+
 def _run():
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     failed = 0
@@ -1276,18 +1511,15 @@ def test_the_page_explains_which_profile_is_which():
 def test_the_push_preview_says_replace_or_new_version():
     """The confirm modal is the one place the decision is visible before it
     happens, so the wording has to come from the same plan the push uses."""
-    import ast
-
-    src = (ROOT / "src" / "advisor" / "web.py").read_text()
-    tree = ast.parse(src)
-    apply_fn = next(n for n in ast.walk(tree)
-                    if isinstance(n, ast.FunctionDef) and n.name == "_handle_apply")
-    body = ast.unparse(apply_fn)
-    assert "_push_plan" in body, "the preview must use the same decision as the push"
-    assert "Replaces" in body and "different\\nshot" not in body
-    # And the push itself passes the resolved name and the id it replaces, rather
-    # than trusting whatever name the browser echoed back.
-    assert "replace_ids=plan['replaceIds']" in body or 'replace_ids=plan["replaceIds"]' in body, body[-400:]
+    plan = {"action": "replace", "name": "Bean", "replaceIds": [7], "version": 1,
+            "diff": {"params": ["temp 94→93°C"], "structural": []},
+            "family": [{"name": "Bean"}]}
+    prepared = {"host": "m", "boundsOk": True, "summary": "temp 94→93°C", "plan": plan}
+    assert machine.describe_push(prepared).startswith("Replaces 'Bean' on m — temp 94→93°C")
+    prepared["plan"] = {**plan, "action": "newVersion", "name": "Bean v2", "replaceIds": []}
+    said = machine.describe_push(prepared)
+    assert "Creates 'Bean v2'" in said and "Both stay on the machine" in said
+    assert "Nothing will be sent" in machine.describe_push({**prepared, "boundsOk": False})
 
 
 # ── the profile comparison screen ───────────────────────────────────────────────

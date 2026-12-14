@@ -11,7 +11,7 @@
       "required": ["name", "source"],
       "properties": {
         "name": { "type": "string" },
-        "source": { "type": "string", "enum": ["stock", "community", "generated"] }
+        "source": { "type": "string", "enum": ["stock", "community", "generated", "pushed", "machine"] }
       }
     },
     "suggestedDoseGrams": { "type": "number" },
